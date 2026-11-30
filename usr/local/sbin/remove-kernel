@@ -3,85 +3,217 @@
 # script:  /usr/local/sbin/remove-kernel
 # Author:  Esteban M. Navas Martín
 # Date:    17-01-2025
-# Ver:     21-01-2025
+# Ver:     30-11-2026
 #
 # Purpose: List installed kernels ordered by version and allow removal
+#          of one or several kernels at once
+#
+# Kernels are listed from dpkg-query, including linux-image-unsigned-*
+# packages and kernels in a half-configured state (iF, iU, iH, hi).
+# Removal purges ALL packages of the selected kernel versions (image,
+# headers, modules, tools, hwe-*, dkms modules per kernel), never the
+# currently running kernel.
+# ------------------------------------------------------------
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
 NC='\033[0m'
 
-# Obtener los nombres completos de los kernels instalados
-kernel_list=$(dpkg --list | grep -E "^ii\s+(linux-image|proxmox-kernel)-[0-9]" | awk '{print $2}')
+# Comprobar que se ejecuta como root
+if [ "$(id -u)" != 0 ]; then
+	echo -e "${RED}ERROR: Este script debe ejecutarse como root. Pista...${NC}" 1>&2
+	echo "  sudo $0 $@" 1>&2
+	exit 1
+fi
+
+# Kernel en ejecución
+current_kernel=$(uname -r)
+
+# ¿Es este el kernel en ejecución? Los kernels firmados de Proxmox llevan
+# sufijo -signed en el paquete que uname -r no incluye (p. ej.
+# proxmox-kernel-7.0.14-29-pve-signed corresponde a uname -r 7.0.14-29-pve)
+is_running_kernel() {
+    [ "$1" = "$current_kernel" ] || [ "${1%-signed}" = "$current_kernel" ]
+}
+
+# Kernels instalados según dpkg: linux-image(-unsigned) y proxmox-kernel,
+# en cualquier estado de instalación (ii, iF, iU, iu, iH, hi), nunca rc
+kernel_pkg_list=$(dpkg-query -W -f='${binary:Package}\t${db:Status-Abbrev}\n' 2>/dev/null |
+   awk -F'\t' '$1 ~ /^(linux-image(-unsigned)?|proxmox-kernel)-[0-9]/ && $2 ~ /^[rph ]*i/ {print $1 "\t" $2}')
 
 # Filtrar los paquetes que representan kernels con versiones completas
-filtered_kernel_list=$(echo "$kernel_list" | grep -E '([0-9]+\.[0-9]+\.[0-9]+)')
+filtered_kernel_list=$(echo "$kernel_pkg_list" | awk -F'\t' '$1 ~ /[0-9]+\.[0-9]+\.[0-9]+/')
 
-# Obtener el kernel en ejecución
-current_kernel=$(uname -r | sed -E 's/(linux-image|proxmox-kernel)-//')
-current_kernel_pkg=$(dpkg --list | grep "$current_kernel" | awk '{print $2}')
+# Salir si no hay kernels listables
+if [ -z "$filtered_kernel_list" ]; then
+    echo "No se han encontrado kernels instalados."
+    exit 0
+fi
+
+# Dada una línea "paquete<TAB>estado", imprimir la versión (con sabor)
+version_of() {
+    echo "$1" | awk -F'\t' '{print $1}' | sed -E 's/^(linux-image(-unsigned)?|proxmox-kernel)-//'
+}
 
 # Mostrar los detalles de los kernels instalados por serie
 echo "Detalles de los kernels instalados por serie:"
-echo "$filtered_kernel_list" | sed -E 's/(linux-image|proxmox-kernel)-([0-9]+\.[0-9]+).*/\2/' | sort | uniq | while read -r series; do
-    count=$(echo "$filtered_kernel_list" | grep -c "$series")
-    versions=$(echo "$filtered_kernel_list" | grep "$series")
+echo "$filtered_kernel_list" | sed -E 's/^((linux-image(-unsigned)?|proxmox-kernel)-)([0-9]+\.[0-9]+).*/\4/' | sort -uV |
+while read -r series; do
+    escaped_series=$(printf '%s\n' "$series" | sed 's/[.]/\\&/g')
+    versions=$(echo "$filtered_kernel_list" | grep -E "(linux-image(-unsigned)?|proxmox-kernel)-${escaped_series}\.")
+    count=$(echo "$versions" | wc -l)
+
     echo -e "${GREEN}Serie $series: $count kernel(s)${NC}"
     echo "    Detalles de las versiones instaladas:"
-    echo "$versions" | while read -r kernel; do
-        if [[ $kernel == *generic* ]]; then
-            type="generic"
-        elif [[ $kernel == *proxmox* ]]; then
-            type="proxmox"
+    echo "$versions" | while IFS=$'\t' read -r kernel state; do
+        [ -n "$kernel" ] || continue
+        version=$(version_of "$kernel")
+        state=$(echo "$state" | tr -d ' ')
+        type=$(echo "$version" | awk -F- '{print $NF}')
+
+        if is_running_kernel "$version"; then
+            echo -e "${YELLOW}    - $version ($type) [En ejecución]${NC}"
+        elif [ "$state" != "ii" ]; then
+            echo -e "${RED}    - $version ($type) [estado: $state]${NC}"
         else
-            type="desconocido"
+            echo -e "${GREEN}    - $version ($type)${NC}"
         fi
-        version=$(echo "$kernel" | sed -E 's/(linux-image|proxmox-kernel)-//')
-        echo -e "${GREEN}    - $version ($type)${NC}"
     done
 done
 
 # Contar el número total de series diferentes
-series_count=$(echo "$filtered_kernel_list" | sed -E 's/(linux-image|proxmox-kernel)-([0-9]+\.[0-9]+).*/\2/' | sort -u | wc -l)
+series_count=$(echo "$filtered_kernel_list" | sed -E 's/^((linux-image(-unsigned)?|proxmox-kernel)-)([0-9]+\.[0-9]+).*/\4/' | sort -u | wc -l)
 
-# Mostrar el total de series detectadas
 if [ "$series_count" -gt 1 ]; then
     echo "Se detectaron $series_count series de kernel instaladas."
 else
     echo "Solo se detectó una serie de kernel instalada."
 fi
 
-# Ofrecer la opción de desinstalar un kernel
-echo -e "\nSeleccione un kernel para desinstalar (el kernel en ejecución: $current_kernel será excluido):"
-PS3="Introduzca el número correspondiente: "
-options=($(echo "$filtered_kernel_list" | grep -v "$current_kernel_pkg") "Cancelar")
-select opt in "${options[@]}"; do
-    if [[ "$opt" == "Cancelar" ]]; then
-        echo "Operación cancelada."
-        exit 0
-    elif [[ -n "$opt" ]]; then
-        echo -e "${RED}Se desinstalará el kernel: $opt${NC}"
-        read -p "¿Está seguro? Esto eliminará también sus dependencias. (s/N): " confirm
-        if [[ "$confirm" =~ ^[sS]$ ]]; then
-            sudo apt-get remove --purge "$opt" -y
-            if [[ $? -eq 0 ]]; then
-                kernel_version=$(echo "$opt" | sed -E 's/(linux-image|proxmox-kernel)-|-signed//')
-                module_dir="/lib/modules/$kernel_version"
-                if [[ -d "$module_dir" ]]; then
-                    sudo rm -rf "$module_dir"
-                    echo -e "${GREEN}El directorio de módulos $module_dir ha sido eliminado.${NC}"
+# Candidatos a desinstalar: todas las versiones excepto la que está en ejecución
+mapfile -t candidates < <(echo "$filtered_kernel_list" | while IFS=$'\t' read -r kernel state; do
+    v=$(version_of "$kernel")
+    is_running_kernel "$v" || echo "$v"
+done | sort -uV)
+
+if [ "${#candidates[@]}" -eq 0 ]; then
+    echo "No hay kernels que se puedan desinstalar (solo está instalado el kernel en ejecución)."
+    exit 0
+fi
+
+# Menú de selección múltiple
+echo -e "\nKernels que se pueden desinstalar (el kernel en ejecución: $current_kernel queda excluido):"
+for i in "${!candidates[@]}"; do
+    echo "  $((i+1))) ${candidates[$i]}"
+done
+echo "  t) Todos los kernels de la lista"
+echo ""
+read -p "Seleccione uno o varios kernels (números separados por espacios o rangos, ej: 1 3 5-7; 't' para todos; Enter para cancelar): " selection
+
+if [ -z "$selection" ]; then
+    echo "Operación cancelada."
+    exit 0
+fi
+
+# Resolver la selección a una lista de versiones
+selected=()
+for token in $selection; do
+    case $token in
+        t|T|todos)
+            selected=("${candidates[@]}")
+            break
+            ;;
+        *)
+            if [[ "$token" =~ ^[0-9]+$ ]] && [ "$token" -ge 1 ] && [ "$token" -le "${#candidates[@]}" ]; then
+                selected+=("${candidates[$((token-1))]}")
+            elif [[ "$token" =~ ^([0-9]+)-([0-9]+)$ ]]; then
+                start=${BASH_REMATCH[1]}
+                end=${BASH_REMATCH[2]}
+                if [ "$start" -ge 1 ] && [ "$end" -le "${#candidates[@]}" ] && [ "$start" -le "$end" ]; then
+                    for ((i=start; i<=end; i++)); do
+                        selected+=("${candidates[$((i-1))]}")
+                    done
                 else
-                    echo -e "${RED}No se encontró el directorio de módulos $module_dir.${NC}"
+                    echo -e "${RED}Rango no válido: $token${NC}" >&2
                 fi
-                echo -e "${GREEN}El kernel $opt ha sido eliminado.${NC}"
             else
-                echo -e "${RED}Hubo un error al intentar eliminar el kernel $opt.${NC}"
+                echo -e "${RED}Selección no válida: $token${NC}" >&2
             fi
-        else
-            echo "Operación cancelada."
-        fi
-        break
-    else
-        echo "Opción no válida, por favor intente de nuevo."
+            ;;
+    esac
+done
+
+# Deduplicar y ordenar la selección
+mapfile -t selected < <(printf '%s\n' "${selected[@]}" | sed '/^$/d' | sort -uV)
+
+if [ "${#selected[@]}" -eq 0 ]; then
+    echo "No se ha seleccionado ningún kernel. Operación cancelada."
+    exit 0
+fi
+
+# Doble comprobación: nunca el kernel en ejecución
+for v in "${selected[@]}"; do
+    if is_running_kernel "$v"; then
+        echo -e "${RED}El kernel en ejecución no puede desinstalarse. Operación cancelada.${NC}"
+        exit 1
     fi
 done
+
+echo -e "\n${RED}Se desinstalarán los kernels:${NC}"
+for v in "${selected[@]}"; do
+    echo "  - $v"
+done
+if [ "${#selected[@]}" -eq "${#candidates[@]}" ]; then
+    echo -e "${YELLOW}Aviso: va a eliminar TODOS los kernels menos el que está en ejecución.${NC}"
+fi
+
+read -p "¿Está seguro? Esto eliminará también sus dependencias. (s/N): " confirm
+if ! [[ "$confirm" =~ ^[sS]$ ]]; then
+    echo "Operación cancelada."
+    exit 0
+fi
+
+# Purgar TODOS los paquetes de las versiones seleccionadas: imagen, headers,
+# modules, tools, hwe-* y módulos dkms por kernel
+purge_list=""
+for opt in "${selected[@]}"; do
+    escaped_opt=$(printf '%s\n' "$opt" | sed 's/[][().^$*+?{}|]/\\&/g')
+    base_opt=$(echo "$opt" | sed -E 's/-[a-z0-9.]+$//')
+    escaped_base=$(printf '%s\n' "$base_opt" | sed 's/[][().^$*+?{}|]/\\&/g')
+
+    purge_list="$purge_list $(dpkg-query -W -f='${binary:Package}\n' 2>/dev/null |
+        grep -E '^(linux|proxmox)-' |
+        grep -E "^(linux|proxmox)-.*-${escaped_opt}$|^proxmox-headers-.*${escaped_base}$|^linux-hwe-.*-${escaped_base}$")"
+done
+
+purge_list=$(echo "$purge_list" | tr ' ' '\n' | sed '/^$/d' | sort -u | tr '\n' ' ')
+
+if [ -z "$purge_list" ]; then
+    echo -e "${RED}No se encontraron paquetes para las versiones seleccionadas.${NC}"
+    exit 1
+fi
+
+echo -e "${YELLOW}Paquetes a purgar: $purge_list${NC}"
+# Filtrar los warnings cosméticos de GRUB 2.12 (version_find_latest() is
+# deprecated...) que aparecen cuando el postrm del kernel lanza update-grub,
+# preservando el código de retorno de apt-get
+# shellcheck disable=SC2086
+apt-get remove --purge -y $purge_list 2>&1 |
+    grep -v -E 'Warning: version_(find_latest|test_gt|test_numeric)\(\) is deprecated\. Use version_sort\(\) instead\.'
+apt_rc=${PIPESTATUS[0]}
+if [ "$apt_rc" -eq 0 ]; then
+    for opt in "${selected[@]}"; do
+        module_dir="/lib/modules/${opt%-signed}"
+        if [ -d "$module_dir" ]; then
+            rm -rf "$module_dir"
+            echo -e "${GREEN}El directorio de módulos $module_dir ha sido eliminado.${NC}"
+        else
+            echo -e "${YELLOW}No se encontró el directorio de módulos $module_dir (nada que borrar).${NC}"
+        fi
+    done
+    echo -e "${GREEN}Se han eliminado ${#selected[@]} kernel(s).${NC}"
+else
+    echo -e "${RED}Hubo un error al intentar eliminar los kernels seleccionados.${NC}"
+    exit 1
+fi

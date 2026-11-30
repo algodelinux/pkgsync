@@ -1,3 +1,17 @@
+pkgsync (3.18) ubuntu; urgency=medium
+
+  * Improved usr/local/sbin/list-installed-kernels 
+  * Improved usr/local/sbin/remove-kernel
+  
+ -- Esteban M. Navas Martín <algodelinux@gmail.com>  Mon, 30 Nov 2026 08:07:00 +0100
+
+pkgsync (3.17) ubuntu; urgency=medium
+
+  * Improved usr/local/sbin/list-installed-kernels 
+  * Improved usr/local/sbin/remove-kernel
+  
+ -- Esteban M. Navas Martín <algodelinux@gmail.com>  Sun, 29 Nov 2026 13:49:00 +0100
+
 pkgsync (3.16) ubuntu; urgency=medium
 
   * Improved /usr/local/sbin/remove-cloud-kernels: protect the running kernel
@@ -25,6 +39,7 @@ pkgsync (3.16) ubuntu; urgency=medium
     legacy nvidia-470 driver to nouveau, updating pkgsync package lists
 
  -- Esteban M. Navas Martín <algodelinux@gmail.com>  Sat, 21 Nov 2026 06:10:00 +0100
+
 pkgsync (3.15) ubuntu; urgency=medium
 
   * Added usr/local/sbin/remove-cloud-kernels script. 
