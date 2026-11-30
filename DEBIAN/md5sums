@@ -89,7 +89,7 @@ b47922a15b0da9eb84d681ed976c5f72  usr/local/sbin/limpiapaquetes
 358ac528e33be348c1cc00c9d540bc47  usr/local/sbin/restore-backup-repositories
 f690c71f84e0c29dfe34bbcdc236f134  usr/local/sbin/download_pkg_and_deps
 df5fd7d9aaf308983465fdfcbcb7b32a  usr/local/sbin/disable-pkgsync-terminal
-4ecbb2e9c87e8050dcccc9d022804702  usr/local/sbin/softwareupdate
+a23ec6f3a3f50d404ec1a48ea5892414  usr/local/sbin/softwareupdate
 4f5cab665a453bc33ddb3bd8985ba22d  usr/local/sbin/clean-pkgsync-files
 756920ea037f03cfb8b2769369d7d144  usr/local/sbin/install-last-available-proxmox-kernels
 221edf90c401d269ec2e4c502d465afa  lib/systemd/system/getty@tty12.service
