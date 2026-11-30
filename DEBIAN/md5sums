@@ -46,7 +46,7 @@ a16111f16bfbc89cec75e6c9eae02b62  usr/share/doc/pkgsync/examples/etc/pkgsync/may
 83df7ac5fba16549de0dbf7479ba040d  usr/share/doc/pkgsync/examples/etc/default/pkgsync
 53b65e988f32f59d42beb15258fa0bd2  usr/share/doc/pkgsync/NEWS.Debian.gz
 e99096f6a423bf4a413afdc2527faf5a  usr/share/doc/pkgsync/copyright
-20ab72046df33e31368848c65f44390a  usr/share/doc/pkgsync/changelog
+b5ac61a9e5ec0f0ec3f87e156dced3b2  usr/share/doc/pkgsync/changelog
 f3a31393fd39b23f430c071727d62f8a  usr/sbin/pkgsync
 5320d52239aad41e54402d3756a0d45f  usr/local/bin/pkgsync_appindicator.py
 fe5f50dd9e17d1139b7f3cc5c81cbebc  usr/local/sbin/wait_for_apt_or_dpkg

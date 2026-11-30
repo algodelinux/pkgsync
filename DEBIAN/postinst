@@ -10,6 +10,11 @@ fi
 
 [ -d /var/log/pkgsync ] || mkdir -p /var/log/pkgsync
 
+# Los directorios de listas .d son datos del usuario: el paquete NO los
+# contiene, los crea el postinst si faltan. Así dpkg no intenta borrarlos
+# al actualizar; solo se eliminan en purge (ver postrm).
+mkdir -p /etc/pkgsync/musthave.d /etc/pkgsync/mayhave.d /etc/pkgsync/maynothave.d
+
 adduser --quiet --system --shell /bin/bash --home /var/home/pkgsync $USERID
 addgroup --quiet --system $USERID
 usermod -g $USERID $USERID

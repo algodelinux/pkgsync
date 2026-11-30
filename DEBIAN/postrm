@@ -4,6 +4,13 @@ set -e
 USERID="pkgsync"
 SERVICE_NAME="getty@tty12.service"
 
+# Al purgar se eliminan los directorios de listas .d (datos del usuario);
+# al desinstalar sin purgar se conservan.
+if [ "$1" = "purge" ]; then
+   rm -rf /etc/pkgsync/musthave.d /etc/pkgsync/mayhave.d /etc/pkgsync/maynothave.d
+   rmdir /etc/pkgsync 2>/dev/null || true
+fi
+
 # Verificar si systemd está disponible
 if [ -x /bin/systemctl ]; then
    systemctl daemon-reload
