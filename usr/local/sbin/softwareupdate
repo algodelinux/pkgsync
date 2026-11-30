@@ -3,7 +3,7 @@
 # 2013-2026 Esteban M. Navas Martín <algodelinux@gmail.com>.
 #
 
-export VERSION=1.22
+export VERSION=1.23
 
 # Usar preferentemente apt-get y, si no se encuentra instalado, usar aptitude
 APT_COMMAND=$(command -v apt-get)
@@ -57,7 +57,7 @@ print_help() {
 killprocess() {
 
    updatehour=$(ps aux|grep $1 | grep -v grep | head -1 | awk '{print $9}')
-   if [ -n $updatehour ]; then
+   if [ -n "$updatehour" ]; then
       timestampupdate=$(date -d "$updatehour" +'%s')
       timestampnow=$(date +'%s')
       diference=$(($timestampnow - $timestampupdate))
@@ -149,8 +149,8 @@ unlock_dpkg() {
     # echo -e "${CYAN}Buscando procesos dpkg/apt bloqueados o configurando paquetes desde más de $TIME_MINUTES minutos...${NC}" | tee -a "$LOG_FILE"
 
     ps -eo pid,etime,comm,args --sort=etime | while read -r PID ETIME COMM ARGS; do
-        # Solo dpkg o apt
-        if [[ "$COMM" != "dpkg" && "$COMM" != "apt" ]]; then
+        # Solo dpkg, apt, apt-get y unattended-upgrade
+        if [[ "$COMM" != "dpkg" && "$COMM" != "apt" && "$COMM" != "apt-get" && "$COMM" != "unattended-upgrade" ]]; then
             continue
         fi
 
@@ -263,21 +263,41 @@ restore_ldconfig() {
     PKG_VER=$(LC_ALL=C apt-cache policy libc-bin 2>/dev/null | grep "Candidate:" | awk '{print $2}' || true)
 
     if [ -z "$PKG_VER" ]; then
+        if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
+            echo -e "$FAIL No hay candidato de libc-bin y no está disponible curl ni wget; no se puede usar el fallback de descarga."
+            return 1
+        fi
         echo -e "$WARN No se pudo determinar versión de libc-bin con apt-cache, usando fallback..."
-        PKG_URL=$(
+        if [ -z "${VERSION_CODENAME:-}" ]; then
+            echo -e "$WARN VERSION_CODENAME no definido; se usará 'stable', que puede no existir en los repositorios de Debian."
+        fi
+        RELPATH=$(
             curl -s "${REPO}/dists/${VERSION_CODENAME:-stable}/main/binary-${ARCH}/Packages.gz" \
             | gunzip -c 2>/dev/null \
             | awk '/^Package: libc-bin/{found=1} found && /^Filename:/{print $2; exit}'
         )
+        [ -n "$RELPATH" ] && PKG_URL="${REPO}/${RELPATH}"
     else
-        PKG_URL="${REPO}/pool/main/g/glibc/libc-bin_${PKG_VER}_${ARCH}.deb"
+        # apt-cache devuelve la versión con época (1:2.39...), pero el nombre
+        # de fichero no la incluye
+        PKG_VER_NOEPOCH="${PKG_VER#*:}"
+        PKG_URL="${REPO}/pool/main/g/glibc/libc-bin_${PKG_VER_NOEPOCH}_${ARCH}.deb"
+    fi
+
+    if [ -z "$PKG_URL" ]; then
+        echo -e "$FAIL No se pudo obtener la URL de libc-bin."
+        return 1
     fi
 
     PKG_NAME=$(basename "$PKG_URL")
     PKG_PATH="$TMPDIR/$PKG_NAME"
 
     echo -e "$LOG Descargando $PKG_NAME ..."
-    wget -q -O "$PKG_PATH" "$PKG_URL"
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL -o "$PKG_PATH" "$PKG_URL" || { echo -e "$FAIL No se pudo descargar $PKG_NAME."; return 1; }
+    else
+        wget -q -O "$PKG_PATH" "$PKG_URL" || { echo -e "$FAIL No se pudo descargar $PKG_NAME."; return 1; }
+    fi
 
     # Extraer ldconfig
     echo -e "$INFO Extrayendo paquete..."
@@ -321,8 +341,8 @@ install_shim_if_uefi() {
     # Detectar estado de shim-signed (ii = instalado, rc = eliminado con configs)
     PKG_STATUS=$(dpkg -l shim-signed 2>/dev/null | awk '/^(ii|rc)/ {print $1}')
 
-    # Comprobar si hay ESP real
-    EFI_DISK=$(findmnt -n -o SOURCE /boot/efi 2>/dev/null | sed 's/[0-9]*$//')
+    # Comprobar si hay ESP real (el sed soporta /dev/sda1 y NVMe /dev/nvme0n1p1)
+    EFI_DISK=$(findmnt -n -o SOURCE /boot/efi 2>/dev/null | sed -E 's/(p?[0-9]+)$//')
 
     if [ -z "$EFI_DISK" ]; then
         # For testing purposes only
@@ -421,9 +441,9 @@ solveapterrors() {
            ;;
      "m")  AFTER_TIMEOUT=$(($TIMEOUT_NUMBER * 60))
            ;;
-     "h")  AFTER_TIMEOUT=$((expr $TIMEOUT_NUMBER * 3600))
+     "h")  AFTER_TIMEOUT=$((TIMEOUT_NUMBER * 3600))
            ;;
-     "d")  AFTER_TIMEOUT=$((expr $TIMEOUT_NUMBER * 86400))
+     "d")  AFTER_TIMEOUT=$((TIMEOUT_NUMBER * 86400))
            ;;
   esac
 
@@ -453,9 +473,9 @@ solveapterrors() {
      echo -e "${GREEN}Tratando de reparar paquetes en muy mal estado.${NC}"
 
      for packagename in $very_bad_state_packages; do
-         mv /var/lib/dpkg/info/$packagename.* /tmp/
+         mv /var/lib/dpkg/info/$packagename.* /tmp/ 2>/dev/null || true
          wait_while_locked; dpkg --purge --force-all $packagename
-         wait_while_locked; run_aptitude -y install -o Dpkg::Options::="--force-confold" $packagename
+         wait_while_locked; apt-get -y install -o Dpkg::Options::="--force-confold" $packagename
          if [ $? -ne 0 ]; then
             wait_while_locked; dpkg --purge --force-all $packagename
          fi
@@ -468,7 +488,7 @@ solveapterrors() {
      echo -e "${GREEN}Tratando de reparar paquetes en estado ^iU.${NC}"
 
      for packagename in $inconsistent_packages; do
-         mv /var/lib/dpkg/info/$packagename.* /tmp/
+         mv /var/lib/dpkg/info/$packagename.* /tmp/ 2>/dev/null || true
          wait_while_locked; dpkg --remove --force-remove-reinstreq $packagename
      done
   fi
@@ -477,10 +497,10 @@ solveapterrors() {
   wait_while_locked; bad_packages=$(dpkg -l | grep -e ^iF -e ^ri | awk '{print $2}')
   if [ "$bad_packages" ]; then
      echo -e "${GREEN}Tratando de reinstalar paquetes en estado ^iF o ^ri.${NC}"
-     wait_while_locked; run_aptitude -y install -o Dpkg::Options::="--force-confold" $bad_packages
+     wait_while_locked; apt-get -y install -o Dpkg::Options::="--force-confold" $bad_packages
      wait_while_locked; bad_packages=$(dpkg -l | grep -e ^iF -e ^ri | awk '{print $2}')
      if [ "$bad_packages" ]; then
-        wait_while_locked; run_aptitude remove -y $bad_packages
+        wait_while_locked; apt-get remove -y $bad_packages
         if [ $? -ne 0 ]; then
            wait_while_locked; dpkg --purge --force-all $bad_packages
         fi
@@ -496,15 +516,15 @@ solveapterrors() {
         if [ $(pgrep -c dpkg) -gt 0 ]; then killprocess dpkg $AFTER_TIMEOUT; fi
      fi
 
-     grep "Unmet dependencies." /tmp/apterrors 2>/dev/null && wait_while_locked; run_aptitude -yf install; wait_while_locked; dpkg --configure -a
-     grep "dpkg was interrupted, you must manually run 'dpkg --configure -a' to correct the problem." /tmp/apterrors 2>/dev/null && wait_while_locked; dpkg --configure -a; run_aptitude -yf install
-     grep -E 'Encountered a section with no Package: header|Problem with MergeList ' /tmp/apterrors 2>/dev/null && rm -r /var/lib/apt/lists/*; wait_while_locked; check_apt_update; wait_while_locked; dpkg --configure -a; wait_while_locked; run_aptitude -yf install
+     grep "Unmet dependencies." /tmp/apterrors 2>/dev/null && wait_while_locked; apt-get -yf install; wait_while_locked; dpkg --configure -a
+     grep "dpkg was interrupted, you must manually run 'dpkg --configure -a' to correct the problem." /tmp/apterrors 2>/dev/null && wait_while_locked; dpkg --configure -a; apt-get -yf install
+     grep -E 'Encountered a section with no Package: header|Problem with MergeList ' /tmp/apterrors 2>/dev/null && rm -r /var/lib/apt/lists/*; wait_while_locked; check_apt_update; wait_while_locked; dpkg --configure -a; wait_while_locked; apt-get -yf install
   fi
 
   # Reinstalamos paquetes con ficheros .list faltantes
   reinstall_broken_dpkg
 
-  export LC_ALL=$idioma
+  [ -n "$idioma" ] && export LC_ALL="$idioma" || unset LC_ALL
 }
 
 apagar_equipo() {
@@ -550,6 +570,10 @@ done
 shift $((OPTIND-1))
 
 lockfile="/tmp/softwareupdate.lock"
+if [ -f "$lockfile" ]; then
+   echo -e "${RED}Ya hay una instancia de softwareupdate en ejecución (lock $lockfile). Saliendo.${NC}"
+   exit 1
+fi
 trap "rm -f $lockfile" EXIT
 touch $lockfile
 
@@ -583,7 +607,7 @@ echo -e "${GREEN}\nRealizando limpieza de paquetes...\n${NC}"
 
 wait_while_locked; apt-get -fy install &&
 wait_while_locked; dpkg --configure -a &&
-wait_while_locked; apt-get -y remove --purge $(dpkg -l| grep ^rc | awk '{print $2}') &&
+wait_while_locked; rcpackages=$(dpkg -l | grep ^rc | awk '{print $2}'); if [ -n "$rcpackages" ]; then wait_while_locked; apt-get -y remove --purge $rcpackages; fi
 #wait_while_locked; apt-get -y --no-install-recommends autoremove &&
 wait_while_locked; $APT_COMMAND -y clean
 
