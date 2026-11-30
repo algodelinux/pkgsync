@@ -1,8 +1,8 @@
 Package: pkgsync
-Version: 3.18
+Version: 3.19
 Architecture: all
 Maintainer: Esteban M. Navas Martín <algodelinux@gmail.com>
-Depends: aptitude (>= 0.6.1.4-1), gpg, lsb-release, mailutils
+Depends: aptitude (>= 0.6.1.4-1), gpg, lsb-release, mailutils, curl
 Suggests: puppet-agent | cfengine2 | cfengine | rdist, tagcoll 
 Section: admin
 Priority: required

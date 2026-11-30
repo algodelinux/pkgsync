@@ -1,3 +1,22 @@
+pkgsync (3.19) ubuntu; urgency=medium
+
+  * Improved usr/local/sbin/solve-apt-errors: added set -o pipefail so that
+    apt-get/dpkg failures piped to tee are no longer masked (fallbacks and
+    error branches now work), is_running_kernel_pkg now strips possible
+    architecture qualifiers before comparing with uname -r, guarded
+    restore_ldconfig fallback when curl is not available and warned when
+    VERSION_CODENAME is undefined, fixed wrong YELLOW color escape (was
+    cyan), corrected comment on shim-signed state check, rewrote
+    install_shim_if_uefi aligned with shim-repair (ESP detection by
+    partition GUID, parent disk via lsblk, debconf grub-efi/install_devices
+    update, dpkg --configure -a + apt-get install instead of manual deb
+    download, strict status verification, residual tmpfs cleanup; obsolete
+    tmpfs mount in /var/lib/grub/esp removed)
+  * DEBIAN/control: added curl to Depends (needed by restore_ldconfig
+    fallback), bumped version to 3.19
+
+ -- Esteban M. Navas Martín <algodelinux@gmail.com>  Mon, 30 Nov 2026 10:30:00 +0100
+
 pkgsync (3.18) ubuntu; urgency=medium
 
   * Improved usr/local/sbin/list-installed-kernels 

@@ -46,7 +46,7 @@ a16111f16bfbc89cec75e6c9eae02b62  usr/share/doc/pkgsync/examples/etc/pkgsync/may
 83df7ac5fba16549de0dbf7479ba040d  usr/share/doc/pkgsync/examples/etc/default/pkgsync
 53b65e988f32f59d42beb15258fa0bd2  usr/share/doc/pkgsync/NEWS.Debian.gz
 e99096f6a423bf4a413afdc2527faf5a  usr/share/doc/pkgsync/copyright
-70e7e55f0105e438b57cd9c45bab55e3  usr/share/doc/pkgsync/changelog
+20ab72046df33e31368848c65f44390a  usr/share/doc/pkgsync/changelog
 f3a31393fd39b23f430c071727d62f8a  usr/sbin/pkgsync
 5320d52239aad41e54402d3756a0d45f  usr/local/bin/pkgsync_appindicator.py
 fe5f50dd9e17d1139b7f3cc5c81cbebc  usr/local/sbin/wait_for_apt_or_dpkg
@@ -54,8 +54,8 @@ fe5f50dd9e17d1139b7f3cc5c81cbebc  usr/local/sbin/wait_for_apt_or_dpkg
 314e68186d0edc0fa2a2d8b2746c207a  usr/local/sbin/enable-disabled-repositories
 774c875d6baa4e40b556d9f7845a9058  usr/local/sbin/launchpad-getkeys
 097369638693c3d527f3e3d870a58a88  usr/local/sbin/remove-kernel
-5b0c1dfb7b281dbe2f86c9b10fe0a294  usr/local/sbin/solve-apt-errors
-75c42b034ed7fc1d0762e8c634d3ef01  usr/local/sbin/pkgsync
+fe4ff2f2bcd8b11deb5595119ccd5609  usr/local/sbin/solve-apt-errors
+e09685ddc940ff62616eea0a3dc1ff01  usr/local/sbin/pkgsync
 d30c6464456554d2840ee7a4222c11ff  usr/local/sbin/disable-failed-repositories
 e0ceba5e542646ca961104966120e834  usr/local/sbin/remove-failed-repositories
 a8dfe6978b92bbfb13d965b79b8f8788  usr/local/sbin/remove-backup-repositories
