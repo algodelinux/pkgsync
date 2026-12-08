@@ -55,7 +55,7 @@ fe5f50dd9e17d1139b7f3cc5c81cbebc  usr/local/sbin/wait_for_apt_or_dpkg
 774c875d6baa4e40b556d9f7845a9058  usr/local/sbin/launchpad-getkeys
 10124b9eae227d6bab972f2d0692cbd3  usr/local/sbin/remove-kernel
 2cd652919fb0fc7db5c7d70cd0f55aad  usr/local/sbin/solve-apt-errors
-ac89f62242e5c53e5010b3e0d6f80b8f  usr/local/sbin/pkgsync
+28b56778ce0943d8186b910c965192fd  usr/local/sbin/pkgsync
 d30c6464456554d2840ee7a4222c11ff  usr/local/sbin/disable-failed-repositories
 e0ceba5e542646ca961104966120e834  usr/local/sbin/remove-failed-repositories
 a8dfe6978b92bbfb13d965b79b8f8788  usr/local/sbin/remove-backup-repositories
