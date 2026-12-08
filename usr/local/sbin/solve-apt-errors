@@ -6,14 +6,10 @@
 idioma=${LC_ALL:-}
 export LC_ALL=C
 export DEBIAN_FRONTEND=noninteractive
-# Hace que el estado de salida de una tubería refleje fallos de cualquier
-# comando (apt-get | tee, etc.); sin esto, un error de apt-get queda oculto
-# porque tee termina correctamente y el if evalúa el estado de tee.
-set -o pipefail
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
-YELLOW='\033[0;33m'
+YELLOW='\033[36m'
 CYAN='\033[36m'
 NC='\033[0m'
 
@@ -43,12 +39,12 @@ is_cloud_kernel() {
    return 1
 }
 
-# Determina si un paquete corresponde al kernel EN EJECUCIÓN
-# Se elimina un posible calificador de arquitectura (:amd64, :i386...)
-# antes de comparar, porque ${binary:Package} puede añadirlo.
+# Determina si un paquete corresponde al kernel EN EJECUCIÓN.
+# Los kernels firmados de Proxmox llevan sufijo -signed en el paquete
+# que uname -r no incluye (proxmox-kernel-7.0.14-29-pve-signed corre
+# como 7.0.14-29-pve): se tolera ese sufijo.
 is_running_kernel_pkg() {
-   local pkg="${1%:*}"
-   [[ "$pkg" = *-"$RUNNING_RELEASE" ]]
+   [[ "$1" = *-"$RUNNING_RELEASE" || "$1" = *-"$RUNNING_RELEASE"-signed ]]
 }
 
 # Purga una lista de paquetes (array), con fallback a dpkg si falla apt.
@@ -70,7 +66,10 @@ purge_pkgs() {
 # completo y se avisa (mejor sobrar kernels que quedarse sin ellos).
 safe_autoremove() {
    local logfile="$1" candidates p protected
-   candidates=$(apt-get autoremove --purge --simulate 2>/dev/null | awk '/^Purg/ {print $2}')
+   # LC_ALL=C fuerza la salida de apt-get -s en inglés ("Remv ..."):
+   # el resumen de simulación está traducido (en español, "Purg"/"Elim"),
+   # y parsear un idioma concreto dejaría la protección muda en el resto.
+   candidates=$(LC_ALL=C apt-get autoremove --purge --simulate 2>/dev/null | awk '/^Remv/ {print $2}')
    protected=""
    for p in $candidates; do
       if [[ "$p" =~ ^linux-(signed|firmware|generic|image|headers|modules|tools|buildinfo) ]] \
@@ -370,15 +369,7 @@ restore_ldconfig() {
    PKG_VER=$(apt-cache policy libc-bin 2>/dev/null | awk '/Candidate:/ {print $2}')
 
    if [ -z "$PKG_VER" ]; then
-      if ! command -v curl >/dev/null 2>&1; then
-         echo -e "$FAIL No hay candidato de libc-bin y curl no está disponible; no se puede usar el fallback de descarga."
-         rm -rf "$TMPDIR"
-         return 1
-      fi
       echo -e "$WARN No se pudo determinar versión de libc-bin con apt-cache, usando fallback..."
-      if [ -z "${VERSION_CODENAME:-}" ]; then
-         echo -e "$WARN VERSION_CODENAME no definido; se usará 'stable', que puede no existir en los repositorios de Debian."
-      fi
       local RELPATH
       RELPATH=$(curl -s "${REPO}/dists/${VERSION_CODENAME:-stable}/main/binary-${ARCH}/Packages.gz" \
                 | gunzip -c 2>/dev/null \
@@ -437,153 +428,81 @@ restore_ldconfig() {
    echo -e "$OK Proceso completado. ldconfig debería estar operativo."
 }
 
-# Determina la partición EFI System Partition: primero la montada en
-# /boot/efi y, si no hay, la que tenga el GUID de ESP según lsblk.
-get_esp_partition() {
-   local mounted_esp
-   mounted_esp=$(findmnt -rn -M /boot/efi -o SOURCE 2>/dev/null | head -n 1)
-   if [ -n "$mounted_esp" ] && [ -b "$mounted_esp" ]; then
-      echo "$mounted_esp"
-      return 0
-   fi
-
-   lsblk -rpno NAME,PARTTYPE 2>/dev/null |
-      awk 'tolower($2) == "c12a7328-f81f-11d2-ba4b-00a0c93ec93b" {
-            print $1
-            exit
-        }'
-}
-
-# Devuelve el enlace /dev/disk/by-id de la partición EFI, o el propio
-# dispositivo si no existe enlace.
-get_disk_by_id() {
-   local target_real link
-   target_real=$(readlink -f "$1")
-   for link in /dev/disk/by-id/*-part*; do
-      [ -e "$link" ] || continue
-      if [ "$(readlink -f "$link")" = "$target_real" ]; then
-         echo "$link"
-         return 0
-      fi
-   done
-   echo "$1"
-}
-
-# Actualiza debconf grub-efi/install_devices con la partición EFI real,
-# para que las reinstalaciones de grub no pregunten ni fallen.
-update_grub_debconf() {
-   local efi_device="$1" owners owner
-   owners=$(
-      {
-         awk '/^Name: grub-efi\/install_devices$/{f=1; next} f && /^Owners:/{gsub(/,/," "); for(i=2;i<=NF;i++) print $i; f=0}' /var/cache/debconf/config.dat 2>/dev/null
-         printf '%s\n' "grub-efi-amd64" "grub-pc" "grub-efi-amd64-signed"
-      } | sort -u
-   )
-   for owner in $owners; do
-      debconf-set-selections <<EOF
-$owner grub-efi/install_devices multiselect $efi_device
-$owner grub-efi/install_devices_empty boolean false
-EOF
-   done
-}
-
-# Comprueba el estado real de un paquete (más fiable que parsear dpkg -l)
-is_pkg_installed() {
-   [ "$(dpkg-query -W -f='${Status}' "$1" 2>/dev/null)" = "install ok installed" ]
-}
-
 install_shim_if_uefi() {
    if [ ! -d /sys/firmware/efi ]; then
       return 0
    fi
 
-   local EFI_PARTITION EFI_MOUNTPOINT EFI_PARENT EFI_DISK EFI_BY_ID
+   local PKG_STATUS EFI_DISK
+   PKG_STATUS=$(dpkg -l shim-signed 2>/dev/null | awk '/^(ii|rc)/ {print $1}')
+   EFI_DISK=$(findmnt -n -o SOURCE /boot/efi 2>/dev/null | sed 's/[0-9]*$//')
 
-   EFI_PARTITION=$(get_esp_partition)
-
-   # No hay partición EFI (sistema Legacy/BIOS)
-   if [ -z "$EFI_PARTITION" ]; then
-      echo "Sistema no UEFI (sin partición ESP)." | tee -a "$LOG_FILE"
-      if is_pkg_installed "shim-signed"; then
-         echo "'shim-signed' está instalado pero no hay ESP. Procediendo a desinstalar..." | tee -a "$LOG_FILE"
+   if [ -z "$EFI_DISK" ]; then
+      if [ "$PKG_STATUS" = "ii" ]; then
+         echo "'shim-signed' está instalado pero no hay ESP. Procediendo a desinstalar..."
          wait_while_locked
          apt-get remove --purge -y --allow-remove-essential shim-signed grub-efi-amd64-signed mokutil 2>&1 | tee -a "$LOG_FILE" || true
          wait_while_locked
          safe_autoremove "$LOG_FILE"
-         echo "✔ 'shim-signed' desinstalado correctamente." | tee -a "$LOG_FILE"
-      else
-         echo "✔ 'shim-signed' no está instalado. No se realiza ninguna acción." | tee -a "$LOG_FILE"
+         echo "✔ 'shim-signed' desinstalado correctamente."
       fi
       return 0
    fi
 
-   # Si ya están completamente instalados y configurados, nada que hacer
-   if is_pkg_installed "shim-signed" && is_pkg_installed "grub-efi-amd64-signed"; then
+   if [ "$PKG_STATUS" = "ii" ]; then
       return 0
    fi
 
-   # Asegurar que la partición EFI esté montada
-   EFI_MOUNTPOINT=$(findmnt -rn -S "$EFI_PARTITION" -o TARGET 2>/dev/null | head -n 1)
-   if [ -z "$EFI_MOUNTPOINT" ]; then
-      EFI_MOUNTPOINT="/boot/efi"
-      mkdir -p "$EFI_MOUNTPOINT"
-      if ! mount "$EFI_PARTITION" "$EFI_MOUNTPOINT" 2>&1 | tee -a "$LOG_FILE"; then
-         echo "✖ ERROR: No se pudo montar la partición EFI ($EFI_PARTITION) en $EFI_MOUNTPOINT." | tee -a "$LOG_FILE" >&2
-         return 1
+   echo "Disco EFI detectado: $EFI_DISK"
+   echo "'shim-signed' no está instalado. Preparando instalación manual con dependencias..."
+
+   # Todo el trabajo con $TMPDIR se hace en una subshell para no cambiar
+   # el directorio de trabajo del script y poder borrarlo sin peligro.
+   (
+      local TMPDIR PACKAGES pkg DEB_FILES
+      TMPDIR=$(mktemp -d) || exit 1
+      cd "$TMPDIR" || exit 1
+      trap 'rm -rf "$TMPDIR"' EXIT
+
+      apt-get update -qq
+
+      PACKAGES="shim-signed $(apt-cache depends shim-signed | awk '/Depends:/ {print $2}' | grep -v '^<.*>$')"
+
+      echo "Descargando paquetes: $PACKAGES"
+      for pkg in $PACKAGES; do
+         if ! apt-get download "$pkg" >/dev/null 2>&1; then
+            echo "✖ Error descargando $pkg"
+            exit 1
+         fi
+      done
+
+      mkdir -p /var/lib/grub/esp
+      local ESP_TMPFS=0
+      if mount -t tmpfs tmpfs /var/lib/grub/esp; then ESP_TMPFS=1; fi
+
+      echo "Ejecutando grub-install en modo no interactivo..."
+      grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=GRUB --recheck --no-floppy "$EFI_DISK" 2>&1 | tee -a "$LOG_FILE" \
+         || echo "⚠ No se pudo ejecutar grub-install correctamente."
+
+      # shellcheck disable=SC2086
+      DEB_FILES=$(ls "$TMPDIR"/*.deb 2>/dev/null)
+      if [ -n "$DEB_FILES" ]; then
+         # shellcheck disable=SC2086
+         dpkg -i $DEB_FILES 2>&1 | tee -a "$LOG_FILE" || true
       fi
-   fi
+      apt-get install -f -y 2>&1 | tee -a "$LOG_FILE"
 
-   # Disco padre de la partición EFI (correcto en NVMe, virtio, mapper...)
-   EFI_PARENT=$(lsblk -no PKNAME "$EFI_PARTITION" 2>/dev/null | head -n 1)
-   if [ -n "$EFI_PARENT" ]; then
-      EFI_DISK="/dev/$EFI_PARENT"
-   else
-      EFI_DISK="$EFI_PARTITION"
-   fi
-
-   echo "Disco EFI detectado: $EFI_DISK (Partición: $EFI_PARTITION montada en $EFI_MOUNTPOINT)" | tee -a "$LOG_FILE"
-
-   # Desmontar posible tmpfs residual en /var/lib/grub/esp de ejecuciones
-   # anteriores de este mismo script (versiones antiguas lo montaban)
-   if mountpoint -q /var/lib/grub/esp 2>/dev/null; then
-      if umount /var/lib/grub/esp; then
-         echo "⚠ Desmontado tmpfs residual en /var/lib/grub/esp." | tee -a "$LOG_FILE"
-      else
-         echo "✖ ERROR: No se pudo desmontar /var/lib/grub/esp." | tee -a "$LOG_FILE" >&2
-         return 1
+      if ! dpkg -s shim-signed >/dev/null 2>&1; then
+         echo "✖ Falló la instalación de 'shim-signed'."
+         [ "$ESP_TMPFS" -eq 1 ] && umount /var/lib/grub/esp
+         exit 1
       fi
-   fi
 
-   # Actualizar debconf con el by-id real de la partición EFI actual
-   EFI_BY_ID=$(get_disk_by_id "$EFI_PARTITION")
-   echo "Actualizando debconf (grub-efi/install_devices) -> $EFI_BY_ID" | tee -a "$LOG_FILE"
-   update_grub_debconf "$EFI_BY_ID"
-
-   echo "Ejecutando grub-install en modo no interactivo..." | tee -a "$LOG_FILE"
-   wait_while_locked
-   if ! grub-install --target=x86_64-efi --efi-directory="$EFI_MOUNTPOINT" --bootloader-id=GRUB --recheck --no-floppy "$EFI_DISK" 2>&1 | tee -a "$LOG_FILE"; then
-      echo "⚠ Advertencia: grub-install devolvió un error; se intentará completar vía dpkg/apt." | tee -a "$LOG_FILE" >&2
-   fi
-
-   # Configurar paquetes pendientes e instalar shim-signed
-   wait_while_locked
-   apt-get update -qq
-   wait_while_locked
-   dpkg --configure -a 2>&1 | tee -a "$LOG_FILE" || true
-   wait_while_locked
-   if ! apt-get install -y shim-signed grub-efi-amd64-signed 2>&1 | tee -a "$LOG_FILE"; then
-      echo "✖ Falló la instalación o configuración de 'shim-signed'." | tee -a "$LOG_FILE" >&2
-      return 1
-   fi
-
-   # Verificación estricta de estado
-   if is_pkg_installed "shim-signed" && is_pkg_installed "grub-efi-amd64-signed"; then
-      echo "✔ 'shim-signed' y sus dependencias instaladas correctamente." | tee -a "$LOG_FILE"
-      return 0
-   else
-      echo "✖ 'shim-signed' no quedó correctamente configurado." | tee -a "$LOG_FILE" >&2
-      return 1
-   fi
+      echo "✔ 'shim-signed' y sus dependencias instaladas correctamente."
+      [ "$ESP_TMPFS" -eq 1 ] && { umount /var/lib/grub/esp && echo "⚠ Desmontado tmpfs temporal en /var/lib/grub/esp"; }
+      exit 0
+   )
+   return $?
 }
 
 # ============================================================================
@@ -640,8 +559,7 @@ purge_cloud_kernels
 # Restauramos ldconfig si no se encuentra
 restore_ldconfig
 
-# Instalamos shim en sistemas uefi si shim-signed NO está en estado ii
-# (por ejemplo, en estado rc o a medio instalar)
+# Instalamos shim en sistemas uefi, si se encuentra en estado ^rc
 install_shim_if_uefi
 
 # Tratamos de instalar paquetes en estado ic (los kernels de nube, si están

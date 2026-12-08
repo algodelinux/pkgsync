@@ -3,7 +3,7 @@
 # script:  /usr/local/sbin/remove-kernel
 # Author:  Esteban M. Navas Martín
 # Date:    17-01-2025
-# Ver:     30-11-2026
+# Ver:     29-11-2026
 #
 # Purpose: List installed kernels ordered by version and allow removal
 #          of one or several kernels at once
@@ -195,6 +195,33 @@ if [ -z "$purge_list" ]; then
 fi
 
 echo -e "${YELLOW}Paquetes a purgar: $purge_list${NC}"
+
+# Protección de metapaquetes: nunca eliminar (directa o en cascada)
+# metapaquetes que anclan kernels, en Proxmox como en Ubuntu/Debian:
+# proxmox-ve, proxmox-default-kernel, proxmox-kernel-x.y,
+# linux-image-generic(-hwe-*), linux-generic, linux-image-oem-*,
+# linux-image-amd64... La purga se SIMULA primero; si arrastraría
+# alguno, se aborta sin purgar nada.
+METAS=$(dpkg-query -W -f='${binary:Package}\n' 2>/dev/null |
+   grep -E '^(proxmox|linux)-' |
+   grep -E '^proxmox-(default-kernel|ve(-[a-z0-9.]+)?|kernel-[0-9]+(\.[0-9]+)?$|headers-[0-9]+(\.[0-9]+)?$)' |
+   grep -vE '^proxmox-kernel-[0-9]+.*-[a-z]')
+METAS="$METAS
+$(dpkg-query -W -f='${binary:Package}\n' 2>/dev/null |
+   grep -E '^linux-(image|headers)-(unsigned-)?(generic|virtual|oem|lowlatency|rt)(-hwe-[0-9.]+)?$|^linux-(generic|virtual)(-hwe-[0-9.]+)?$|^linux-(image|headers)-(cloud-)?amd64$|^linux-image-oem-[0-9.]+$|^linux-image-extra-(generic|virtual)$|^linux-signed-(image|headers)-generic$' || true)"
+METAS=$(echo "$METAS" | sed '/^$/d' | sort -u)
+
+if [ -n "$METAS" ]; then
+    sim_extra=$(apt-get -s remove --purge $purge_list 2>/dev/null |
+        tr -s ' \t' '\n\n' | sed 's/\*$//' |
+        grep -xF -f <(echo "$METAS") | grep -vxF -f <(echo "$purge_list") | sort -u || true)
+    if [ -n "$sim_extra" ]; then
+        echo -e "${RED}ABORTANDO: la purga arrastraría metapaquetes: $(echo "$sim_extra" | tr '\n' ' ')${NC}"
+        echo -e "${RED}No se ha purgado nada. Deseleccione el kernel que anclan esos metapaquetes o actualícelos primero.${NC}"
+        exit 1
+    fi
+fi
+
 # Filtrar los warnings cosméticos de GRUB 2.12 (version_find_latest() is
 # deprecated...) que aparecen cuando el postrm del kernel lanza update-grub,
 # preservando el código de retorno de apt-get

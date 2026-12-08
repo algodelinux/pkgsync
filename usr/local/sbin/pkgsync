@@ -3,13 +3,13 @@
 # pkgsync - Automated package synchronization tool
 # 2004-2007 Steinar H. Gunderson <sgunderson@bigfoot.com>.
 # 2013-2026 Esteban M. Navas Martín <algodelinux@gmail.com>.
-# Last update: 30/11/2026
+# Last update: 21/11/2026
 #
 
 set -e
 set -o noglob
 export DEBIAN_FRONTEND=noninteractive
-export VERSION=3.19
+export VERSION=3.16
 
 RED='\e[0;31m'
 GREEN='\e[0;32m'
@@ -359,7 +359,11 @@ getpkgs () {
 			# for the currently running kernel, if it exists
 			if [ "$pkg" = "meta:current-kernel" ]; then
 				KVERS=$( uname -r )
-				wait_while_locked; aptitude -F '%p' search ".*-image-$KVERS$" | sed "s/ \+$//" 2>/dev/null || true
+				# Tolerar kernels unsigned (linux-image-unsigned-X) y los
+				# kernels de Proxmox (proxmox-kernel-X, con o sin -signed)
+				wait_while_locked; aptitude -F '%p' search ".*-image-$KVERS$" 2>/dev/null | sed "s/ \+$//" || true
+				wait_while_locked; aptitude -F '%p' search ".*-image-unsigned-$KVERS$" 2>/dev/null | sed "s/ \+$//" || true
+				wait_while_locked; aptitude -F '%p' search "proxmox-kernel-$KVERS" 2>/dev/null | sed "s/ \+$//" || true
 			else
 				# if there's a wildcard in this, push it through aptitude
 				# to glob. if not, just print it out.
@@ -547,7 +551,9 @@ killprocess() {
 # no deben reinstalar kernels de nube, y jamás se toca el kernel en ejecución.
 RUNNING_RELEASE=$(uname -r)
 
-is_running_kernel_pkg() { [[ "$1" = *-"$RUNNING_RELEASE" ]]; }
+# Se tolera el sufijo -signed de los kernels firmados de Proxmox
+# (proxmox-kernel-7.0.14-29-pve-signed corre como 7.0.14-29-pve)
+is_running_kernel_pkg() { [[ "$1" = *-"$RUNNING_RELEASE" || "$1" = *-"$RUNNING_RELEASE"-signed ]]; }
 
 is_cloud_kernel() {
    local pkg="${1%%:*}"

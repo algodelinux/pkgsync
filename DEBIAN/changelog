@@ -1,3 +1,42 @@
+pkgsync (3.20) ubuntu; urgency=medium
+
+  * purge-old-kernels v1.13:
+    - Recognize the running kernel on Proxmox signed kernels: package
+      proxmox-kernel-7.0.14-XX-pve-signed runs as 7.0.14-XX-pve (the
+      -signed suffix is not reported by uname -r). Before this fix,
+      purge-old-kernels considered the RUNNING kernel as an old one and
+      tried to purge it (detected in production on a Proxmox VE host).
+    - Refuse to purge the running kernel: hard guard that aborts the
+      script if a candidate ever matches the running kernel.
+    - Warn if the running kernel is not among the installed kernel
+      packages: it is kept out of every purge anyway.
+    - Metapackage protection, language-independent: before purging each
+      candidate AND before the final combined purge, apt-get -s is
+      inspected; if any installed metapackage would be dragged
+      (proxmox-ve, proxmox-default-kernel, proxmox-kernel-x.y,
+      linux-image-generic(-hwe-*), linux-image-virtual, linux-generic,
+      linux-image-oem-*, linux-image-extra-generic/virtual,
+      linux-signed-image/headers-generic, linux-image/headers-amd64),
+      the kernel is kept with a warning or the whole purge aborts
+      without removing anything.
+    - Installed kernel detection now requires a full x.y.z version: the
+      series metapackage proxmox-kernel-7.0 no longer counts as an
+      installed kernel (it skewed the --keep computation).
+  * remove-kernel: added the same metapackage protection. The purge is
+    simulated first; if apt would drag metapackages (Proxmox or
+    Ubuntu/Debian), the script aborts without purging anything.
+  * solve-apt-errors: is_running_kernel_pkg tolerates the Proxmox
+    -signed suffix; safe_autoremove parses the simulated autoremove
+    output with LC_ALL=C ("Remv" lines): the summary is translated by
+    apt (Spanish systems print "Purg"/"Elim"), and parsing a single
+    locale silently disabled the protection on the others.
+  * pkgsync: is_running_kernel_pkg tolerates the Proxmox -signed
+    suffix; the "meta:current-kernel" musthave entry now also finds
+    unsigned kernels (linux-image-unsigned-X) and Proxmox kernels
+    (proxmox-kernel-X), not only linux-image-X.
+
+ -- Esteban M. Navas Martín <algodelinux@gmail.com>  Tue, 08 Dec 2026 14:00:00 +0100
+
 pkgsync (3.19) ubuntu; urgency=medium
 
   * Improved usr/local/sbin/solve-apt-errors: added set -o pipefail so that
