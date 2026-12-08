@@ -53,9 +53,9 @@ fe5f50dd9e17d1139b7f3cc5c81cbebc  usr/local/sbin/wait_for_apt_or_dpkg
 652c84517e4fe5d7cff83da0892a9e26  usr/local/sbin/list-disabled-repositories
 314e68186d0edc0fa2a2d8b2746c207a  usr/local/sbin/enable-disabled-repositories
 774c875d6baa4e40b556d9f7845a9058  usr/local/sbin/launchpad-getkeys
-097369638693c3d527f3e3d870a58a88  usr/local/sbin/remove-kernel
-fe4ff2f2bcd8b11deb5595119ccd5609  usr/local/sbin/solve-apt-errors
-e09685ddc940ff62616eea0a3dc1ff01  usr/local/sbin/pkgsync
+10124b9eae227d6bab972f2d0692cbd3  usr/local/sbin/remove-kernel
+2cd652919fb0fc7db5c7d70cd0f55aad  usr/local/sbin/solve-apt-errors
+ac89f62242e5c53e5010b3e0d6f80b8f  usr/local/sbin/pkgsync
 d30c6464456554d2840ee7a4222c11ff  usr/local/sbin/disable-failed-repositories
 e0ceba5e542646ca961104966120e834  usr/local/sbin/remove-failed-repositories
 a8dfe6978b92bbfb13d965b79b8f8788  usr/local/sbin/remove-backup-repositories
@@ -78,7 +78,7 @@ a54cadfe58c6c656d002285a521924aa  usr/local/sbin/restore-ldconfig
 25cdef5a5069363f1677ef73ed68d3ae  usr/local/sbin/musthave-build
 060091a4d416bec8e9417bad8be32973  usr/local/sbin/remove-all-repositories
 87bb424cb67d11fb99d7cb51401ac7ea  usr/local/sbin/install-kernel
-b0476436b174624aa736e04f69d04db6  usr/local/sbin/purge-old-kernels
+11a3008391c6006906d07bc289816dc7  usr/local/sbin/purge-old-kernels
 23c9450036863aec223bec677800d62c  usr/local/sbin/facter
 386e3aeba8b836d6719c5925af6cf61e  usr/local/sbin/remove-cloud-kernels
 595b040774eb516276516f393b44a53a  usr/local/sbin/migrate-nvidia470-nouveau
