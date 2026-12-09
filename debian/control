@@ -1,12 +1,15 @@
-Package: pkgsync
-Version: 3.20
-Architecture: all
-Maintainer: Esteban M. Navas Martín <algodelinux@gmail.com>
-Depends: aptitude (>= 0.6.1.4-1), gpg, lsb-release, mailutils, curl
-Suggests: puppet-agent | cfengine2 | cfengine | rdist, tagcoll 
+Source: pkgsync
 Section: admin
-Priority: required
-Essential: yes
+Priority: optional
+Maintainer: Esteban M. Navas Martín <algodelinux@gmail.com>
+Homepage: https://github.com/algodelinux/pkgsync
+Standards-Version: 4.6.2
+Build-Depends: debhelper-compat (= 13)
+
+Package: pkgsync
+Architecture: all
+Depends: aptitude (>= 0.6.1.4-1), gpg, lsb-release, mailutils, curl
+Suggests: puppet-agent | cfengine2 | cfengine | rdist, tagcoll
 Description: automated package list synchronization
  pkgsync is a tool for keeping multiple machines reasonably similar and
  clean. Packages can either be in a `must be installed', `may be
