@@ -1,3 +1,12 @@
+pkgsync (3.21) ubuntu; urgency=low
+
+  * Test build with the new standard debian/ packaging (debhelper, dh).
+    No functional changes: only the VERSION bump in the pkgsync script
+    to validate the new build workflow before merging debian-format
+    into master.
+
+ -- Esteban M. Navas Martín <algodelinux@gmail.com>  Wed, 09 Dec 2026 07:00:00 +0100
+
 pkgsync (3.20) ubuntu; urgency=medium
 
   * purge-old-kernels v1.13:
@@ -1569,13 +1578,4 @@ pkgsync (1.35-2) unstable; urgency=low
  -- Esteban M. Navas Martín <algodelinux@gmail.com>  13 Dec 2016 09:54:00 +0100
 
 pkgsync (1.35-1) unstable; urgency=low
-
-  * Added  new option to /etc/default/pkgsync:
-    # LAUNCH_SINC_PUPPET="no": Don't boot sinc_puppet before do pkgsync
-    # LAUNCH_SINC_PUPPET="yes": Launch sinc_puppet before do pkgsync (default option)
-    LAUNCH_SINC_PUPPET="yes"
-
- -- Esteban M. Navas Martín <algodelinux@gmail.com>  1 Nov 2016 07:00:00 +0100
-
-pkgsync (1.35) unstable; urgency=low
 
