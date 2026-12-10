@@ -48,7 +48,7 @@ f3a31393fd39b23f430c071727d62f8a  usr/sbin/pkgsync
 e38ac699f9eee3404e1ab1f5552811d5  usr/share/doc/pkgsync/NEWS.Debian.gz
 6e5153620f4b7e3996cf2bc49e6190db  usr/share/doc/pkgsync/README.Debian.gz
 b85214187d80d006ab02c3cf2983a74f  usr/share/doc/pkgsync/changelog.gz
-e99096f6a423bf4a413afdc2527faf5a  usr/share/doc/pkgsync/copyright
+78cb4dac8a067c1ab017eb888e6dae7f  usr/share/doc/pkgsync/copyright
 83df7ac5fba16549de0dbf7479ba040d  usr/share/doc/pkgsync/examples/etc/default/pkgsync
 a16111f16bfbc89cec75e6c9eae02b62  usr/share/doc/pkgsync/examples/etc/pkgsync/mayhave
 b367055953781fcb4946419c2d815dd7  usr/share/doc/pkgsync/examples/etc/pkgsync/maynothave

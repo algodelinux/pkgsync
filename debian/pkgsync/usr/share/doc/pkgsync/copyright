@@ -1,5 +1,19 @@
-pkgsync is Copyright 2004-2006 Steinar H. Gunderson <sgunderson@bigfoot.com>.
-Upgraded between 2013-2022 Esteban M. Navas Martín <algodelinux@gmail.com>
-It is licensed under the GNU GPL version 2. On Debian systems, the full
-text of the GPL can be found in /usr/share/common-licenses/GPL-2.
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: pkgsync
+Source: https://github.com/algodelinux/pkgsync
 
+Files: *
+Copyright: 2004-2007 Steinar H. Gunderson <sgunderson@bigfoot.com>
+           2013-2026 Esteban M. Navas Martín <algodelinux@gmail.com>
+License: GPL-2
+ This program is free software; you can redistribute it and/or modify
+ it under the terms of the GNU General Public License version 2 as
+ published by the Free Software Foundation.
+ .
+ This program is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+ .
+ On Debian systems, the complete text of the GNU General Public
+ License version 2 can be found in "/usr/share/common-licenses/GPL-2".
