@@ -111,8 +111,8 @@ purge_cloud_kernels() {
    # criterio (antes había un awk con un patrón distinto y más permisivo
    # que также atrapaba paquetes como linux-firmware-nvidia-graphics).
    # Se excluye el kernel EN EJECUCIÓN para no dejar el sistema sin arrancar.
-   # Modo "quiet" (2ª pasada, red de seguridad): si no encuentra nada, el
-   # aviso va solo al log, no a pantalla.
+   # Si no encuentra nada, no se informa por pantalla: el aviso va
+   # únicamente al log (petición de Esteban 10/12/2026).
    local quiet=""; [ "${1:-}" = "quiet" ] && quiet=1
    local pkg candidates=()
    while IFS= read -r pkg; do
@@ -126,10 +126,8 @@ purge_cloud_kernels() {
       printf '  %s\n' "${candidates[@]}" | tee -a "$LOG_FILE"
       purge_pkgs "$LOG_FILE" "${candidates[@]}"
       safe_autoremove "$LOG_FILE"
-   elif [ -n "$quiet" ]; then
-      echo -e "${INFO}No hay kernels de nube/GPU instalados (2ª pasada)." | tee -a "$LOG_FILE" >&2
    else
-      echo -e "${INFO}No hay kernels de nube/GPU instalados." | tee -a "$LOG_FILE"
+      echo -e "${INFO}No hay kernels de nube/GPU instalados${quiet:+ (2ª pasada)}." >> "$LOG_FILE"
    fi
 }
 
