@@ -1,0 +1,5 @@
+/etc/cron.daily/nightly-pkgsync
+/etc/default/launchpad-getkeys
+/etc/default/pkgsync
+/etc/sudoers.d/pkgsync
+/etc/xdg/autostart/pkgsync_appindicator.desktop
