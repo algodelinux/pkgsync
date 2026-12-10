@@ -9,7 +9,7 @@
 set -e
 set -o noglob
 export DEBIAN_FRONTEND=noninteractive
-export VERSION=3.21
+export VERSION=3.22
 
 RED='\e[0;31m'
 GREEN='\e[0;32m'

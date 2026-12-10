@@ -1,3 +1,12 @@
+pkgsync (3.22) ubuntu; urgency=medium
+
+  * solve-apt-errors: do not report on the console when there are no
+    cloud/GPU kernels installed. The notice now goes only to the log,
+    and the normal and quiet passes of purge_cloud_kernels are unified.
+  * pkgsync: VERSION bump to 3.22.
+
+ -- Esteban M. Navas Martín <algodelinux@gmail.com>  Thu, 10 Dec 2026 07:30:00 +0100
+
 pkgsync (3.21) ubuntu; urgency=low
 
   * Test build with the new standard debian/ packaging (debhelper, dh).
@@ -1567,15 +1576,4 @@ pkgsync (1.36) unstable; urgency=low
     # AUTOMATIC_SHUTDOWN_BETWEEN="": Don't shutdown computer after pkgsync (default option)
     # AUTOMATIC_SHUTDOWN_BETWEEN="22:00-07:00": Auto shutdown computer after pkgsync in specified interval
     AUTOMATIC_SHUTDOWN_BETWEEN=""
-
- -- Esteban M. Navas Martín <algodelinux@gmail.com>  22 Dec 2016 09:27:00 +0100
-
-pkgsync (1.35-2) unstable; urgency=low
-
-  * Solved a bug in remove-orphan-libs option.
-  * Added script usr/local/sbin/musthave-build
-
- -- Esteban M. Navas Martín <algodelinux@gmail.com>  13 Dec 2016 09:54:00 +0100
-
-pkgsync (1.35-1) unstable; urgency=low
 
