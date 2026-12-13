@@ -1,3 +1,21 @@
+pkgsync (3.23) ubuntu; urgency=medium
+
+  * Canonical paths, as required by Debian Policy: all 43 scripts moved
+    from /usr/local/sbin to /usr/sbin, and the desktop indicator from
+    /usr/local/bin/pkgsync_appindicator.py to /usr/bin/pkgsync-appindicator.
+  * pkgsync now re-executes itself under systemd-inhibit, so shutdowns and
+    suspends are blocked during synchronization; the old /usr/sbin wrapper is
+    replaced by the real script.
+  * Updated all cross-references: cron.daily, sudoers.d, desktop entries,
+    autostart, appindicator and README.
+  * New debian/preinst removes the legacy /usr/local paths when upgrading
+    from versions earlier than 3.23, so old scripts cannot shadow the new
+    ones in PATH.
+  * debian/rules: removed override_dh_usrlocal (no files under /usr/local
+    anymore). VERSION bump to 3.23.
+
+ -- Esteban M. Navas Martín <algodelinux@gmail.com>  Sun, 13 Dec 2026 09:30:00 +0100
+
 pkgsync (3.22) ubuntu; urgency=medium
 
   * solve-apt-errors: do not report on the console when there are no

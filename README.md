@@ -201,7 +201,7 @@ Complete documentation can be found in /usr/share/doc/pkgsync/README.Debian.
 ```
 
 ## 🛠️ Herramientas adicionales
-Al instalar el paquete pkgsync, se instalan los siguientes scripts adicionales en el directorio **/usr/local/sbin/**:
+Al instalar el paquete pkgsync, se instalan los siguientes scripts adicionales en el directorio **/usr/sbin/**:
 
 - **apt-list-expired-keys**: Muestra un listado de claves de repositorios expiradas, si las hay.
 - **apt-remove-expired-keys**: Elimina las claves de repositorios que han expirado.

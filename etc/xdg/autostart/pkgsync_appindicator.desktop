@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Pkgsync Indicator
-Exec=/usr/local/bin/pkgsync_appindicator.py
+Exec=/usr/bin/pkgsync-appindicator
 Icon=emblem-synchronizing
 Comment=Indicator for pkgsync
 X-GNOME-Autostart-enabled=true

@@ -1,0 +1,10 @@
+debian/.debhelper/
+debian/debhelper-build-stamp
+debian/files
+debian/pkgsync.substvars
+debian/pkgsync/
+*.deb
+*.build
+*.changes
+*.dsc
+*.tar.*

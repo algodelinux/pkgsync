@@ -1,0 +1,56 @@
+#!/bin/bash
+set -e
+
+# Al actualizar desde una versión anterior a 3.23, los scripts residían en
+# /usr/local/sbin y /usr/local/bin. dpkg elimina los ficheros que siguen siendo
+# del paquete, pero cualquier copia modificada quedaría huérfana y, al ir
+# /usr/local/sbin antes en el PATH, taparía los scripts nuevos. Se retiran aquí.
+
+if [ "$1" = "upgrade" ] && dpkg --compare-versions "${2:-0}" lt-nl "3.23" 2>/dev/null; then
+   [ -e "/usr/local/sbin/apt-list-expired-keys" ] && rm -f "/usr/local/sbin/apt-list-expired-keys" || true
+   [ -e "/usr/local/sbin/apt-remove-expired-keys" ] && rm -f "/usr/local/sbin/apt-remove-expired-keys" || true
+   [ -e "/usr/local/sbin/backup-repositories" ] && rm -f "/usr/local/sbin/backup-repositories" || true
+   [ -e "/usr/local/sbin/clean-pkgsync-files" ] && rm -f "/usr/local/sbin/clean-pkgsync-files" || true
+   [ -e "/usr/local/sbin/disable-failed-repositories" ] && rm -f "/usr/local/sbin/disable-failed-repositories" || true
+   [ -e "/usr/local/sbin/disable-pkgsync-terminal" ] && rm -f "/usr/local/sbin/disable-pkgsync-terminal" || true
+   [ -e "/usr/local/sbin/download_pkg_and_deps" ] && rm -f "/usr/local/sbin/download_pkg_and_deps" || true
+   [ -e "/usr/local/sbin/enable-disabled-repositories" ] && rm -f "/usr/local/sbin/enable-disabled-repositories" || true
+   [ -e "/usr/local/sbin/enable-non-failed-repositories" ] && rm -f "/usr/local/sbin/enable-non-failed-repositories" || true
+   [ -e "/usr/local/sbin/enable-pkgsync-terminal" ] && rm -f "/usr/local/sbin/enable-pkgsync-terminal" || true
+   [ -e "/usr/local/sbin/facter" ] && rm -f "/usr/local/sbin/facter" || true
+   [ -e "/usr/local/sbin/get-package-dependencies" ] && rm -f "/usr/local/sbin/get-package-dependencies" || true
+   [ -e "/usr/local/sbin/install-kernel" ] && rm -f "/usr/local/sbin/install-kernel" || true
+   [ -e "/usr/local/sbin/install-last-available-kernels" ] && rm -f "/usr/local/sbin/install-last-available-kernels" || true
+   [ -e "/usr/local/sbin/install-last-available-proxmox-kernels" ] && rm -f "/usr/local/sbin/install-last-available-proxmox-kernels" || true
+   [ -e "/usr/local/sbin/launchpad-getkeys" ] && rm -f "/usr/local/sbin/launchpad-getkeys" || true
+   [ -e "/usr/local/sbin/limpiapaquetes" ] && rm -f "/usr/local/sbin/limpiapaquetes" || true
+   [ -e "/usr/local/sbin/list-backup-repositories" ] && rm -f "/usr/local/sbin/list-backup-repositories" || true
+   [ -e "/usr/local/sbin/list-disabled-repositories" ] && rm -f "/usr/local/sbin/list-disabled-repositories" || true
+   [ -e "/usr/local/sbin/list-essential-packages" ] && rm -f "/usr/local/sbin/list-essential-packages" || true
+   [ -e "/usr/local/sbin/list-failed-repositories" ] && rm -f "/usr/local/sbin/list-failed-repositories" || true
+   [ -e "/usr/local/sbin/list-installed-kernels" ] && rm -f "/usr/local/sbin/list-installed-kernels" || true
+   [ -e "/usr/local/sbin/list-last-available-kernels" ] && rm -f "/usr/local/sbin/list-last-available-kernels" || true
+   [ -e "/usr/local/sbin/migrate-nvidia470-nouveau" ] && rm -f "/usr/local/sbin/migrate-nvidia470-nouveau" || true
+   [ -e "/usr/local/sbin/musthave-build" ] && rm -f "/usr/local/sbin/musthave-build" || true
+   [ -e "/usr/local/sbin/musthave-minimize" ] && rm -f "/usr/local/sbin/musthave-minimize" || true
+   [ -e "/usr/local/sbin/pkgsync" ] && rm -f "/usr/local/sbin/pkgsync" || true
+   [ -e "/usr/local/sbin/purge-old-kernels" ] && rm -f "/usr/local/sbin/purge-old-kernels" || true
+   [ -e "/usr/local/sbin/reinstall-broken-dpkg" ] && rm -f "/usr/local/sbin/reinstall-broken-dpkg" || true
+   [ -e "/usr/local/sbin/remove-all-repositories" ] && rm -f "/usr/local/sbin/remove-all-repositories" || true
+   [ -e "/usr/local/sbin/remove-backup-repositories" ] && rm -f "/usr/local/sbin/remove-backup-repositories" || true
+   [ -e "/usr/local/sbin/remove-cloud-kernels" ] && rm -f "/usr/local/sbin/remove-cloud-kernels" || true
+   [ -e "/usr/local/sbin/remove-essential-package" ] && rm -f "/usr/local/sbin/remove-essential-package" || true
+   [ -e "/usr/local/sbin/remove-failed-repositories" ] && rm -f "/usr/local/sbin/remove-failed-repositories" || true
+   [ -e "/usr/local/sbin/remove-kernel" ] && rm -f "/usr/local/sbin/remove-kernel" || true
+   [ -e "/usr/local/sbin/reorder-kernels" ] && rm -f "/usr/local/sbin/reorder-kernels" || true
+   [ -e "/usr/local/sbin/restore-backup-repositories" ] && rm -f "/usr/local/sbin/restore-backup-repositories" || true
+   [ -e "/usr/local/sbin/restore-ldconfig" ] && rm -f "/usr/local/sbin/restore-ldconfig" || true
+   [ -e "/usr/local/sbin/select-next-kernel" ] && rm -f "/usr/local/sbin/select-next-kernel" || true
+   [ -e "/usr/local/sbin/shim-repair" ] && rm -f "/usr/local/sbin/shim-repair" || true
+   [ -e "/usr/local/sbin/softwareupdate" ] && rm -f "/usr/local/sbin/softwareupdate" || true
+   [ -e "/usr/local/sbin/solve-apt-errors" ] && rm -f "/usr/local/sbin/solve-apt-errors" || true
+   [ -e "/usr/local/sbin/wait_for_apt_or_dpkg" ] && rm -f "/usr/local/sbin/wait_for_apt_or_dpkg" || true
+   [ -e "/usr/local/bin/pkgsync_appindicator.py" ] && rm -f "/usr/local/bin/pkgsync_appindicator.py" || true
+fi
+
+exit 0
