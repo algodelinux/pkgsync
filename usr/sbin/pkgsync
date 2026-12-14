@@ -6,15 +6,24 @@
 # Last update: 21/11/2026
 #
 
-# Re-ejecutar bajo systemd-inhibit para impedir apagados/reinicios durante la sincronización
-if [ -x /bin/systemd-inhibit ] && [ -z "$PKGSYNC_INHIBITED" ]; then
-   exec /bin/systemd-inhibit --what="idle:sleep:shutdown:handle-power-key:handle-suspend-key:handle-hibernate-key:handle-lid-switch" --why="Doing pkgsync" env PKGSYNC_INHIBITED=1 bash "$0" "$@"
+# Re-ejecutar bajo systemd-inhibit para impedir apagados/reinicios durante la
+# sincronización. Se omite en consultas informativas (-v/-h) y, si logind
+# deniega la inhibición (p. ej. sin sesión activa), se continúa sin inhibir.
+if [ -z "$PKGSYNC_INHIBITED" ] && [ -x /bin/systemd-inhibit ]; then
+   case "$*" in
+      *-v*|*--version*|*-h*|*--help*) ;;
+      *)
+         if /bin/systemd-inhibit --what="idle:sleep:shutdown:handle-power-key:handle-suspend-key:handle-hibernate-key:handle-lid-switch" --why="Doing pkgsync" true 2>/dev/null; then
+            exec /bin/systemd-inhibit --what="idle:sleep:shutdown:handle-power-key:handle-suspend-key:handle-hibernate-key:handle-lid-switch" --why="Doing pkgsync" env PKGSYNC_INHIBITED=1 bash "$0" "$@"
+         fi
+         ;;
+   esac
 fi
 
 set -e
 set -o noglob
 export DEBIAN_FRONTEND=noninteractive
-export VERSION=3.23
+export VERSION=3.24
 
 RED='\e[0;31m'
 GREEN='\e[0;32m'

@@ -1,3 +1,13 @@
+pkgsync (3.24) ubuntu; urgency=medium
+
+  * Fix "pkgsync -v: Failed to inhibit: Access denied": systemd-inhibit is
+    now skipped for informational invocations (-v, -h) and a permission
+    probe is done before re-exec; if logind denies the inhibitor lock
+    (e.g. no active session), pkgsync continues without inhibition
+    instead of aborting.
+
+ -- Esteban M. Navas Martín <algodelinux@gmail.com>  Mon, 14 Dec 2026 07:00:00 +0100
+
 pkgsync (3.23~jammy1) jammy; urgency=medium
 
   * Canonical paths, as required by Debian Policy: all 43 scripts moved
