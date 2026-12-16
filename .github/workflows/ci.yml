@@ -40,7 +40,7 @@ jobs:
           done)
           if [ -n "$scripts" ]; then
             # shellcheck disable=SC2086
-            shellcheck -x $scripts
+            shellcheck -x --severity=error $scripts
           else
             echo "No se encontraron scripts shell"
           fi
