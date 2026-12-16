@@ -101,10 +101,13 @@ jobs:
           debuild -us -uc -b 2>&1 | tail -30
 
       - name: Listar artefactos generados
-        run: ls -lh ../*.deb
+        run: |
+          mkdir -p dist
+          cp ../*.deb dist/
+          ls -lh dist/
 
       - name: Subir artefacto del paquete
         uses: actions/upload-artifact@v4
         with:
           name: pkgsync-3.25~${{ matrix.release }}
-          path: ../*.deb
+          path: dist/*.deb
