@@ -1,3 +1,31 @@
+pkgsync (3.25) ubuntu; urgency=medium
+
+  * Fix 12 bugs found in script review across 16 files:
+    - reinstall-broken-dpkg: remove undefined check_apt_update call and
+      unnecessary sudo
+    - apt-remove-expired-keys, apt-list-expired-keys: MIME filter "Encrypt"
+      never matched .gpg keyrings; changed to charset=binary
+    - pkgsync: -R option no longer consumes the next flag when not "w"
+    - softwareupdate: grep && cmd; cmd2 patterns in solveapterrors executed
+      cmd2 unconditionally; changed to if grep -q blocks
+    - musthave-build: sed substitution left empty lines; now deletes with /d
+    - clean-pkgsync-files, musthave-minimize: escaped regex patterns in sed
+      and grep -F to prevent injection
+    - remove/disable/list-failed-repositories: quoted expansions, IFS= read -r,
+      grep -F, empty-line filtering
+    - limpiapaquetes: guard apt-get remove when no rc/ic packages
+    - install-last-available-*-kernels: || true in pipelines + empty list check
+    - disable-pkgsync-terminal: removed stray cd ..
+    - limpiapaquetes, softwareupdate: [ $(which x) ] -> command -v
+    - wait_for_apt_or_dpkg: check fuser exists before use
+    - migrate-nvidia470-nouveau, remove-kernel, purge-old-kernels: SC2145
+      $@ inside string -> $*
+  * Add GitHub Actions CI workflow (.github/workflows/ci.yml) with 4 jobs:
+    shell syntax (bash -n), shellcheck --severity=error, python syntax,
+    and Debian package build
+
+ -- Esteban M. Navas Martín <algodelinux@gmail.com>  Tue, 16 Dec 2026 09:00:00 +0100
+
 pkgsync (3.24) ubuntu; urgency=medium
 
   * Fix "pkgsync -v: Failed to inhibit: Access denied": systemd-inhibit is
