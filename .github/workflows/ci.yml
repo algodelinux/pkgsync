@@ -65,21 +65,31 @@ jobs:
   package-build:
     name: Build paquete ${{ matrix.release }}
     runs-on: ${{ matrix.runs-on }}
+    container: ${{ matrix.container }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - release: noble
             runs-on: ubuntu-24.04
+            container: ""
           - release: jammy
             runs-on: ubuntu-22.04
+            container: ""
+          - release: trixie
+            runs-on: ubuntu-latest
+            container: debian:trixie
+          - release: bookworm
+            runs-on: ubuntu-latest
+            container: debian:bookworm
     steps:
       - uses: actions/checkout@v4
 
       - name: Instalar dependencias de build
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq devscripts debhelper build-essential
+          if [ "$(id -u)" -eq 0 ]; then SUDO=""; else SUDO="sudo"; fi
+          $SUDO apt-get update -qq
+          $SUDO apt-get install -y -qq devscripts debhelper build-essential
 
       - name: Fijar versión 3.25~${{ matrix.release }} en debian/changelog
         run: |
