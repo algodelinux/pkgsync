@@ -22,7 +22,8 @@ pkgsync (3.25) ubuntu; urgency=medium
       $@ inside string -> $*
   * Add GitHub Actions CI workflow (.github/workflows/ci.yml) with 4 jobs:
     shell syntax (bash -n), shellcheck --severity=error, python syntax,
-    and Debian package build
+    and Debian package build as a matrix producing 3.25~noble1 (on
+    ubuntu-24.04) and 3.25~jammy1 (on ubuntu-22.04) artifacts per run
 
  -- Esteban M. Navas Martín <algodelinux@gmail.com>  Tue, 16 Dec 2026 09:00:00 +0100
 

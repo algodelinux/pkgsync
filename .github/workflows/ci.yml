@@ -63,8 +63,16 @@ jobs:
           exit $failed
 
   package-build:
-    name: Build del paquete Debian
-    runs-on: ubuntu-latest
+    name: Build paquete ${{ matrix.release }}
+    runs-on: ${{ matrix.runs-on }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - release: noble
+            runs-on: ubuntu-24.04
+          - release: jammy
+            runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
 
@@ -73,6 +81,20 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq devscripts debhelper build-essential
 
+      - name: Fijar versión 3.25~${{ matrix.release }} en debian/changelog
+        run: |
+          sed -i "1s/^pkgsync (3.25) ubuntu;/pkgsync (3.25~${{ matrix.release }}1) ${{ matrix.release }};/" debian/changelog
+          head -1 debian/changelog
+
       - name: Construir el paquete
         run: |
           debuild -us -uc -b 2>&1 | tail -30
+
+      - name: Listar artefactos generados
+        run: ls -lh ../*.deb
+
+      - name: Subir artefacto del paquete
+        uses: actions/upload-artifact@v4
+        with:
+          name: pkgsync-3.25~${{ matrix.release }}
+          path: ../*.deb
