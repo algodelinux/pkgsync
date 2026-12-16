@@ -16,7 +16,10 @@ fi
 LC_ALL=C apt-get update 2>&1 | grep '^Err:' | grep -Eo "(http|https)://[a-zA-Z0-9./?=_%-]*" > /tmp/failedrepositories
 
 # Eliminamos los repositorios que fallan de /etc/apt/sources.list.d
-while read repository; do
- rm -f $(find /etc/apt/sources.list.d/ -iname "*.list" -exec grep -H "$repository" {} \; | cut -f1 -d":")
-done </tmp/failedrepositories
+while IFS= read -r repository; do
+  [ -z "$repository" ] && continue
+  while IFS= read -r failedfilerepository; do
+    [ -f "$failedfilerepository" ] && rm -f "$failedfilerepository"
+  done < <(find /etc/apt/sources.list.d/ -iname "*.list" -exec grep -H -F "$repository" {} \; | cut -f1 -d":" | sort -u)
+done < /tmp/failedrepositories
 

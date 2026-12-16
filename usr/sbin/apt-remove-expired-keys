@@ -54,7 +54,7 @@ fi
 for KEYPATH in $KEYPATHS; do
     if [ -d $KEYPATH ] && [ "$(ls -A $KEYPATH)" ]; then
        for keyfile in $(find $KEYPATH/* -not -name "*~"); do
-           file $keyfile | grep -i --quiet "Encrypt"
+           file --mime "$keyfile" | grep -qi "charset=binary"
            if [ $? -eq 0 ]; then
               LC_ALL=C gpg --no-default-keyring --keyring=$keyfile --list-keys | grep -E pub.*expired -A 1 > /tmp/expiredkeys
 

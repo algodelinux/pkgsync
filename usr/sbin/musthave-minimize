@@ -34,11 +34,12 @@ for file in $(find /etc/pkgsync/ -path "*musthave.d/*"); do
     for line in $(sed '/^[[:blank:]]*#/d;s/#.*//;' $file); do
         package=$(echo $line | cut -f1 -d" ")
 
-        grep $package /etc/pkgsync/musthave
+        grep -F "$package" /etc/pkgsync/musthave
 
         if [ $? -eq 0 ]; then
            echo "Borrando paquete $package del fichero /etc/pkgsync/musthave" | tee -a /var/log/pkgsync/musthave-minimize.log
-           sed -i "/$package/d" /etc/pkgsync/musthave
+           package_escaped=$(printf '%s\n' "$package" | sed 's/[][\\.*^$(){}?+|\/]/\\&/g')
+           sed -i "/${package_escaped}/d" /etc/pkgsync/musthave
            get-package-dependencies $package > /tmp/dependencies
            echo "Borrando dependencias del paquete $package del fichero /etc/pkgsync/musthave" | tee -a /var/log/pkgsync/musthave-minimize.log
            cat /tmp/dependencies

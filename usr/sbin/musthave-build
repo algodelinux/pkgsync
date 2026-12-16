@@ -42,7 +42,8 @@ case $codename in
 
   echo -e "${GREEN}Procesando lista de paquetes multiarch...${NC}"
   for paquete in `cat /tmp/same`; do
-      sed -i 's|$paquete||' /etc/pkgsync/musthave
+      paquete_escaped=$(printf '%s\n' "$paquete" | sed 's/[][\\.*^$(){}?+|\/]/\\&/g')
+      sed -i "/${paquete_escaped}/d" /etc/pkgsync/musthave
       dpkg -l|grep "$paquete:i386" 1>/dev/null && echo "$paquete:i386" >> /etc/pkgsync/musthave
       dpkg -l|grep "$paquete:amd64" 1>/dev/null && echo "$paquete:amd64" >> /etc/pkgsync/musthave
   done

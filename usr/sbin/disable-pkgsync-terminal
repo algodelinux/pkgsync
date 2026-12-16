@@ -17,5 +17,3 @@ if [ -f /lib/systemd/system/getty@tty12.service ]; then
    systemctl disable getty@tty12.service
    systemctl daemon-reload
 fi
-
-cd ..
