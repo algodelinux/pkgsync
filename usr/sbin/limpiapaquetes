@@ -21,10 +21,10 @@ TIMEOUT_FOR_DPKG_OR_APT="3m"
 
 wait_while_locked; apt-get -fy install &&
 wait_while_locked; dpkg --configure -a &&
-wait_while_locked; apt-get -y remove --purge $(dpkg -l| grep -E '^(rc|ic)' | awk '{print $2}') &&
+wait_while_locked; rcpackages=$(dpkg -l | grep -E '^(rc|ic)' | awk '{print $2}'); if [ -n "$rcpackages" ]; then wait_while_locked; apt-get -y remove --purge $rcpackages; fi &&
 wait_while_locked; apt-get -y clean
-[ $(which flatpak) ] && flatpak uninstall --unused -y
-[ $(which snap) ] && LANG=C snap list --all | awk '/disabled/{print $1, $3}' |
+command -v flatpak >/dev/null 2>&1 && flatpak uninstall --unused -y
+command -v snap >/dev/null 2>&1 && LANG=C snap list --all | awk '/disabled/{print $1, $3}' |
   while read snapname revision; do
      snap remove "$snapname" --revision="$revision"
   done

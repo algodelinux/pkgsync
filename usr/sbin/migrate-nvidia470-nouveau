@@ -29,7 +29,7 @@ DRY_RUN=false
 ASSUME_YES=false
 
 log()    { echo -e "$@" | tee -a "$LOG_FILE"; }
-drymsg()  { echo -e "${YELLOW}[DRY-RUN]${NC} $@"; }
+drymsg()  { echo -e "${YELLOW}[DRY-RUN]${NC} $*"; }
 
 usage() {
     cat <<EOF

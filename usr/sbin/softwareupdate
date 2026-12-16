@@ -73,18 +73,20 @@ killprocess() {
 disable_failed_repositories () {
   # Deshabilitamos los repositorios que fallan de /etc/apt/sources.list.d
   if [ -s /tmp/failedrepositories ]; then
-     while read repository; do
-       failedfilerepository=$(find /etc/apt/sources.list.d/ -iname "*.list" -exec grep -H "$repository" {} \; | cut -f1 -d":")
-       mv $failedfilerepository $failedfilerepository.disabled
-     done </tmp/failedrepositories
+     while IFS= read -r repository; do
+       [ -z "$repository" ] && continue
+       while IFS= read -r failedfilerepository; do
+         [ -f "$failedfilerepository" ] && mv -f "$failedfilerepository" "${failedfilerepository}.disabled"
+       done < <(find /etc/apt/sources.list.d/ -iname "*.list" -exec grep -H -F "$repository" {} \; | cut -f1 -d":" | sort -u)
+     done < /tmp/failedrepositories
   fi
 }
 
 enable_repositories () {
   # Habilitamos los repositorios deshabilitados en /etc/apt/sources.list.d
-  for file in $(find /etc/apt/sources.list.d/ -iname "*.disabled"); do
-    [ -f $file ] && mv -f "$file" "${file%%.disabled}"
-  done
+  while IFS= read -r file; do
+    [ -f "$file" ] && mv -f "$file" "${file%.disabled}"
+  done < <(find /etc/apt/sources.list.d/ -iname "*.disabled" 2>/dev/null)
 }
 
 wait_while_locked () {
@@ -516,9 +518,15 @@ solveapterrors() {
         if [ $(pgrep -c dpkg) -gt 0 ]; then killprocess dpkg $AFTER_TIMEOUT; fi
      fi
 
-     grep "Unmet dependencies." /tmp/apterrors 2>/dev/null && wait_while_locked; apt-get -yf install; wait_while_locked; dpkg --configure -a
-     grep "dpkg was interrupted, you must manually run 'dpkg --configure -a' to correct the problem." /tmp/apterrors 2>/dev/null && wait_while_locked; dpkg --configure -a; apt-get -yf install
-     grep -E 'Encountered a section with no Package: header|Problem with MergeList ' /tmp/apterrors 2>/dev/null && rm -r /var/lib/apt/lists/*; wait_while_locked; check_apt_update; wait_while_locked; dpkg --configure -a; wait_while_locked; apt-get -yf install
+     if grep -q "Unmet dependencies." /tmp/apterrors 2>/dev/null; then
+        wait_while_locked; apt-get -yf install; wait_while_locked; dpkg --configure -a
+     fi
+     if grep -q "dpkg was interrupted, you must manually run 'dpkg --configure -a' to correct the problem." /tmp/apterrors 2>/dev/null; then
+        wait_while_locked; dpkg --configure -a; apt-get -yf install
+     fi
+     if grep -qE 'Encountered a section with no Package: header|Problem with MergeList ' /tmp/apterrors 2>/dev/null; then
+        rm -r /var/lib/apt/lists/*; wait_while_locked; check_apt_update; wait_while_locked; dpkg --configure -a; wait_while_locked; apt-get -yf install
+     fi
   fi
 
   # Reinstalamos paquetes con ficheros .list faltantes
@@ -611,8 +619,8 @@ wait_while_locked; rcpackages=$(dpkg -l | grep ^rc | awk '{print $2}'); if [ -n 
 #wait_while_locked; apt-get -y --no-install-recommends autoremove &&
 wait_while_locked; $APT_COMMAND -y clean
 
-[ $(which flatpak) ] && flatpak uninstall --unused -y
-[ $(which snap) ] && LANG=C snap list --all | awk '/disabled/{print $1, $3}' |
+command -v flatpak >/dev/null 2>&1 && flatpak uninstall --unused -y
+command -v snap >/dev/null 2>&1 && LANG=C snap list --all | awk '/disabled/{print $1, $3}' |
   while read snapname revision; do
      snap remove "$snapname" --revision="$revision"
   done

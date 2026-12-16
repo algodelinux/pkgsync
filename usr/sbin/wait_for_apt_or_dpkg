@@ -1,5 +1,11 @@
 #!/bin/bash
 
+# Verificar que fuser está disponible
+if ! command -v fuser >/dev/null 2>&1; then
+  echo "fuser no está disponible; no se puede comprobar el bloqueo." >&2
+  exit 0
+fi
+
 # Archivos de bloqueo que queremos vigilar
 LOCK_FILES=(
   "/var/lib/apt/lists/lock"

@@ -34,8 +34,7 @@ reinstall_broken_dpkg() {
 
     # Reinstalar paquetes automáticamente
     echo "Reinstalando paquetes..."
-    check_apt_update
-    sudo apt-get install --reinstall -y "${BROKEN_PACKAGES[@]}"
+    apt-get install --reinstall -y "${BROKEN_PACKAGES[@]}"
     echo "Reinstalación completada."
 }
 

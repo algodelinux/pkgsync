@@ -52,7 +52,7 @@ if [[ "$USE_SIGNED" == true ]]; then
         | grep -- "-signed$" \
         | sort -V \
         | tail -n "$numkernels" \
-        | sed -E 's/^proxmox-kernel-//; s/-signed$//'
+        | sed -E 's/^proxmox-kernel-//; s/-signed$//' || true
     )
 else
     AVAILABLE_KERNELS=$(
@@ -61,8 +61,13 @@ else
         | grep -- "-pve$" \
         | sort -V \
         | tail -n "$numkernels" \
-        | sed -E 's/^proxmox-kernel-//'
+        | sed -E 's/^proxmox-kernel-//' || true
     )
+fi
+
+if [[ -z "$AVAILABLE_KERNELS" ]]; then
+    echo -e "${RED}No se encontraron kernels disponibles para la serie $KERNEL_FLAVOR.${NC}"
+    exit 1
 fi
 
 INSTALLED_NEW_IMAGE=false

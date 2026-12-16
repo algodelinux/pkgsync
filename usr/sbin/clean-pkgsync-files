@@ -26,7 +26,8 @@ for fichero in $(find /etc/pkgsync -type f -not -name "*.all" -not -name "*.bak*
               echo "Removed package $paquete from file $fichero"
               echo "Removed package $paquete from file $fichero" >> /var/log/pkgsync/removedfromlists.log
 
-              sed -i "/$paquete/ d" $fichero
+              paquete_escaped=$(printf '%s\n' "$paquete" | sed 's/[][\\.*^$(){}?+|\/]/\\&/g')
+              sed -i "/${paquete_escaped}/d" "$fichero"
            fi
        done
     fi

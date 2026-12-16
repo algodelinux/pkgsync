@@ -3,7 +3,7 @@
 # pkgsync - Automated package synchronization tool
 # 2004-2007 Steinar H. Gunderson <sgunderson@bigfoot.com>.
 # 2013-2026 Esteban M. Navas Martín <algodelinux@gmail.com>.
-# Last update: 21/11/2026
+# Last update: 16/12/2026
 #
 
 # Re-ejecutar bajo systemd-inhibit para impedir apagados/reinicios durante la
@@ -23,7 +23,7 @@ fi
 set -e
 set -o noglob
 export DEBIAN_FRONTEND=noninteractive
-export VERSION=3.24
+export VERSION=3.25
 
 RED='\e[0;31m'
 GREEN='\e[0;32m'
@@ -300,11 +300,12 @@ parse_options () {
 				;;
 			-R|--reboot)
 				REBOOT=true
-                                case "$2" in
-                                   "") shift 2 ;;
-                                   "w") AUTOMATIC_REBOOT_INTO_WINDOWS=yes; shift 2 ;;
-                                   *)  shift 2 ;;
-                                esac
+                                if [ "$2" = "w" ]; then
+                                   AUTOMATIC_REBOOT_INTO_WINDOWS=yes
+                                   shift 2
+                                else
+                                   shift
+                                fi
 				;;
 			-t|--test-files)
 				local modo="${2:-all}" # Si $2 está vacío, asigna "all"

@@ -43,8 +43,13 @@ AVAILABLE_KERNELS=$(
     | sort -V \
     | tail -n "$numkernels" \
     | awk '{print $1}' \
-    | sed 's/linux-image-//'
+    | sed 's/linux-image-//' || true
 )
+
+if [[ -z "$AVAILABLE_KERNELS" ]]; then
+    echo -e "${RED}No se encontraron kernels disponibles para la serie $KERNEL_FLAVOR.${NC}"
+    exit 1
+fi
 
 INSTALLED_NEW_IMAGE=false
 
