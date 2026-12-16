@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+
+jobs:
+  shell-syntax:
+    name: Sintaxis de scripts shell
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: bash -n en todos los scripts
+        run: |
+          failed=0
+          for f in $(find usr etc -type f \( -name "*.sh" -o -executable \) ! -path "*/.git/*" 2>/dev/null); do
+            if head -1 "$f" | grep -q '^#!.*\(bash\|sh\)'; then
+              echo "==> $f"
+              bash -n "$f" || { echo "ERROR de sintaxis en $f"; failed=1; }
+            fi
+          done
+          exit $failed
+
+  shellcheck:
+    name: ShellCheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar shellcheck
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
+
+      - name: Ejecutar shellcheck
+        run: |
+          scripts=$(find usr etc -type f -executable ! -path "*/.git/*" 2>/dev/null | while read -r f; do
+            head -1 "$f" | grep -q '^#!.*\(bash\|sh\)' && echo "$f"
+          done)
+          if [ -n "$scripts" ]; then
+            # shellcheck disable=SC2086
+            shellcheck -x $scripts
+          else
+            echo "No se encontraron scripts shell"
+          fi
+
+  python-syntax:
+    name: Sintaxis de scripts Python
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: py_compile en scripts Python
+        run: |
+          failed=0
+          for f in $(find usr -type f -executable ! -path "*/.git/*" 2>/dev/null); do
+            if head -1 "$f" | grep -q '^#!.*python'; then
+              echo "==> $f"
+              python3 -m py_compile "$f" || { echo "ERROR de sintaxis en $f"; failed=1; }
+            fi
+          done
+          exit $failed
+
+  package-build:
+    name: Build del paquete Debian
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar dependencias de build
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq devscripts debhelper build-essential
+
+      - name: Construir el paquete
+        run: |
+          debuild -us -uc -b 2>&1 | tail -30
