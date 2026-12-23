@@ -36,7 +36,7 @@ jobs:
       - name: Ejecutar shellcheck
         run: |
           scripts=$(find usr etc -type f -executable ! -path "*/.git/*" 2>/dev/null | while read -r f; do
-            head -1 "$f" | grep -q '^#!.*\(bash\|sh\)' && echo "$f"
+            head -1 "$f" | grep -q '^#!.*\(bash\|sh\)' && echo "$f" || true
           done)
           if [ -n "$scripts" ]; then
             # shellcheck disable=SC2086

@@ -8,7 +8,7 @@ Build-Depends: debhelper-compat (= 13)
 
 Package: pkgsync
 Architecture: all
-Depends: aptitude (>= 0.6.1.4-1), gpg, lsb-release, mailutils, curl
+Depends: aptitude (>= 0.6.1.4-1), gpg, lsb-release, mailutils, curl, psmisc
 Suggests: puppet-agent | cfengine2 | cfengine | rdist, tagcoll
 Description: automated package list synchronization
  pkgsync is a tool for keeping multiple machines reasonably similar and
