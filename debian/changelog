@@ -1,3 +1,16 @@
+pkgsync (3.26) ubuntu; urgency=medium
+
+  * debian/control: add psmisc to Depends (provides fuser, required by
+    wait_for_apt_or_dpkg to check apt/dpkg locks)
+  * pkgsync: install_shim_if_uefi no longer prints informational
+    shim-signed messages when no action is taken (non-UEFI system without
+    shim-signed installed, or shim-signed already installed); messages
+    are kept when shim-signed is actually removed on systems without ESP
+  * ci: fix ShellCheck step aborted by bash -e before running shellcheck
+    when the last file processed by find was not a shell script
+
+ -- Esteban M. Navas Martín <algodelinux@gmail.com>  Wed, 23 Dec 2026 08:00:35 +0100
+
 pkgsync (3.25) ubuntu; urgency=medium
 
   * Fix 12 bugs found in script review across 16 files:
