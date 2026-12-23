@@ -863,23 +863,18 @@ install_shim_if_uefi() {
 
     # Si no hay partición EFI (sistema Legacy/BIOS)
     if [ -z "$EFI_PARTITION" ]; then
-        echo "Sistema no UEFI (sin partición ESP)."
-
         if is_pkg_installed "shim-signed"; then
             echo "'shim-signed' está instalado pero no hay ESP. Procediendo a desinstalar..."
             export DEBIAN_FRONTEND=noninteractive
             apt-get remove --purge -y --allow-remove-essential shim-signed grub-efi-amd64-signed mokutil || true
             apt-get autoremove -y || true
             echo "✔ 'shim-signed' desinstalado correctamente."
-        else
-            echo "✔ 'shim-signed' no está instalado. No se realiza ninguna acción."
         fi
         return 0
     fi
 
     # Si shim-signed y grub-efi-amd64-signed ya están completamente instalados y configurados
     if is_pkg_installed "shim-signed" && is_pkg_installed "grub-efi-amd64-signed"; then
-        echo "'shim-signed' ya está instalado correctamente. No se realizará ninguna acción."
         return 0
     fi
 
