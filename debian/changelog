@@ -1,3 +1,13 @@
+pkgsync (3.26-1) ubuntu; urgency=medium
+
+  * softwareupdate: install_shim_if_uefi no longer prints the
+    informational shim-signed message on non-UEFI systems when no
+    action is taken
+  * package: new Debian revision 3.26-1 with distro-specific builds
+    for noble, jammy, trixie and bookworm
+
+ -- Esteban M. Navas Martín <algodelinux@gmail.com>  Thu, 24 Dec 2026 17:34:25 +0000
+
 pkgsync (3.26) ubuntu; urgency=medium
 
   * debian/control: add psmisc to Depends (provides fuser, required by

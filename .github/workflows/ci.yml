@@ -91,9 +91,9 @@ jobs:
           $SUDO apt-get update -qq
           $SUDO apt-get install -y -qq devscripts debhelper build-essential
 
-      - name: Fijar versión 3.26~${{ matrix.release }} en debian/changelog
+      - name: Fijar versión 3.26-1~${{ matrix.release }} en debian/changelog
         run: |
-          sed -i "1s/^pkgsync (3.26) ubuntu;/pkgsync (3.26~${{ matrix.release }}1) ${{ matrix.release }};/" debian/changelog
+          sed -i "1s/^pkgsync (3.26-1) ubuntu;/pkgsync (3.26-1~${{ matrix.release }}1) ${{ matrix.release }};/" debian/changelog
           head -1 debian/changelog
 
       - name: Construir el paquete
@@ -109,5 +109,5 @@ jobs:
       - name: Subir artefacto del paquete
         uses: actions/upload-artifact@v4
         with:
-          name: pkgsync-3.26~${{ matrix.release }}
+          name: pkgsync-3.26-1~${{ matrix.release }}
           path: dist/*.deb
