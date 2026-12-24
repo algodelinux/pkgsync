@@ -336,7 +336,6 @@ restore_ldconfig() {
 install_shim_if_uefi() {
     # Comprobar si el sistema usa UEFI
     if [ ! -d /sys/firmware/efi ]; then
-        echo "Sistema no UEFI, no se requiere 'shim-signed'."
         return 0
     fi
 
