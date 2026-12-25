@@ -3,6 +3,20 @@
 # Rewrited version by Esteban M. Navas <algodelinux@gmail.com>
 # Last update: 13/11/2026 (fix migrate_keyring stdout & limpieza de .gpg no referenciados)
 #
+# PARCHE LOCAL 2026-12-24/25 (proyecto monitorizacion; incidente pdciesvj).
+# v1: no borrar .asc de trusted.gpg.d (apt si los acepta), reparar Signed-By:
+#     rotos, no borrar keyrings de la misma ejecucion y eliminar el borrado
+#     inicial de launchpad-getkeys_imported____*; rutas parametrizables para tests.
+# v2: opcion -m (migrar trusted.gpg.d a /usr/share/keyrings con .asc->.gpg y
+#     re-apuntar Signed-By:/signed-by=); el original solo se borra tras verificar.
+# v3: purga de trusted.gpg.d (opcion -P y fase C de -m): duplicados y no
+#     referenciadas, sin borrar nunca referenced ni claves en uso por repos sin
+#     Signed-By: (si no hay red, conserva salvo PURGE_FORCE=yes).
+# v4: refactor SIN cambios de comportamiento: proactive_convert reutiliza
+#     list_unprotected_repos, clean_trusted_gpg_d precarga las huellas de
+#     $KEYRING_DIR y las fusiones leen el destino una sola vez (menos gpg).
+# Detalle completo, instalación y pruebas: propuestas/launchpad-getkeys/LEEME.md
+#
 # Parses the apt log, removes "GPG error:" lines, extracts NO_PUBKEY and downloads missing keys.
 # deb822 support: keys are saved in /usr/share/keyrings and referenced from
 # the repository's .sources file (Signed-By). Entries in one-line format
@@ -25,6 +39,12 @@ KEYRING_DIR="/usr/share/keyrings"
 OLDKEYFILE="/etc/apt/trusted.gpg"
 KEYPATHS="/usr/share/keyrings /etc/apt/keyrings /etc/apt/trusted.gpg.d"
 SOURCES_LIST_D="/etc/apt/sources.list.d"
+# AUX 2026-12-24: parametrizables solo para pruebas locales; por defecto, igual.
+SOURCES_LIST_MAIN="${SOURCES_LIST_MAIN:-/etc/apt/sources.list}"
+TRUSTED_GPG_D="${TRUSTED_GPG_D:-/etc/apt/trusted.gpg.d}"
+APT_KEYRINGS_DIR="${APT_KEYRINGS_DIR:-/etc/apt/keyrings}"
+# FIX 4: fichero con los keyrings creados/actualizados en esta ejecucion
+RUN_KEYRINGS_FILE="${RUN_KEYRINGS_FILE:-}"
 
 function HELP () {
     echo -e "${WHITE}\nlaunchpad-getkeys${NC} is a utility to automatically import all missing GPG keys from repositories.\n"
@@ -33,9 +53,13 @@ function HELP () {
     echo -e "   * ${WHITE}-k SERVER:PORT${NC} specifies an alternative key server."
     echo -e "   * ${WHITE}-p PROXY:PORT${NC} uses an HTTP proxy."
     echo -e "   * ${WHITE}-r${NC} removes expired keys."
-    echo -e "   * ${WHITE}-f${NC} forces an 'apt-get update'."
     echo -e "   * ${WHITE}-c${NC} proactive conversion to deb822: migrates trusted.gpg.d"
-    echo -e "      keyrings to /usr/share/keyrings, references them and cleans up.\n"
+    echo -e "      keyrings to /usr/share/keyrings, references them and cleans up."
+    echo -e "   * ${WHITE}-m${NC} migrates all keys from trusted.gpg.d to /usr/share/keyrings:"
+    echo -e "      .asc are dearmored to .gpg and Signed-By/signed-by references are updated."
+    echo -e "      Includes the proactive conversion of -c."
+    echo -e "   * ${WHITE}-P${NC} purges trusted.gpg.d (duplicates and unreferenced .gpg/.asc)"
+    echo -e "      and exits. Referenced keys and keys used by repos without Signed-By are kept.\n"
     echo -e "Keys are stored in ${WHITE}/usr/share/keyrings${NC} and referenced from the"
     echo -e "matching .sources file (deb822). One-line entries (.list) that need a key"
     echo -e "are converted to deb822 format automatically.\n"
@@ -67,8 +91,9 @@ function remove_expired_keys () {
                         done
                     fi
                 else
-                    echo -e "${CYAN}Removing ASCII key file $keyfile${NC}"
-                    rm -f "$keyfile"
+                    # FIX 2 (2026-12-24): apt acepta claves ASCII armored (.asc);
+                    # no se borran automaticamente. Solo se informa.
+                    echo -e "${CYAN}Keeping ASCII key file $keyfile (apt accepts ASCII armored keys; manual review if unreferenced)${NC}"
                 fi
             done
         fi
@@ -156,7 +181,7 @@ add_signed_by() {
 
     awk -v repo="$repo" -v keyring="$keyring" '
         function norm(s) { sub(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//, "", s); sub(/\/+$/, "", s); return s }
-        function uris_match(line,   u, n, a, i) {
+        function uris_match(line,   u, n, a, i, r, bu) {
             u = line; sub(/^[Uu][Rr][Ii][Ss]:[ \t]*/, "", u)
             n = split(u, a, /[ \t]+/)
             r = norm(repo)
@@ -166,31 +191,72 @@ add_signed_by() {
             }
             return 0
         }
-        BEGIN { instanza = 0; matchstanza = 0; hassb = 0 }
-        function closesb() { if (instanza && matchstanza && !hassb) print "Signed-By: " keyring }
+        function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
+        # Volcar la stanza bufferizada aplicando los cambios que correspondan
+        function flush(   i, newlist, npaths, p, path, changed, kpresent) {
+            if (n == 0) return
+            if (instanza && matchstanza) {
+                if (!hassb) {
+                    # Como antes: anadir Signed-By al final de la stanza
+                    buf[++n] = "Signed-By: " keyring
+                } else if (sbcount == 1) {
+                    # FIX 3 (2026-12-24): si el Signed-By: existente tiene rutas
+                    # inexistentes, sustituirlas por el keyring descargado
+                    # conservando las validas. Si todas existen, no se toca nada.
+                    newlist = ""; changed = 0; kpresent = 0
+                    npaths = split(sbvalue, p, /[,\t ]+/)
+                    for (i = 1; i <= npaths; i++) {
+                        path = trim(p[i])
+                        if (path == "") continue
+                        if (path == keyring) kpresent = 1
+                        if (path ~ /^\// && path ~ /^\/[A-Za-z0-9_.\/@%+=:-]+$/) {
+                            if (system("test -e \"" path "\"") == 0) {
+                                newlist = (newlist == "" ? path : newlist ", " path)
+                            } else {
+                                changed = 1
+                            }
+                        } else {
+                            newlist = (newlist == "" ? path : newlist ", " path)
+                        }
+                    }
+                    if (changed) {
+                        if (!kpresent) newlist = (newlist == "" ? keyring : newlist ", " keyring)
+                        for (i = 1; i <= n; i++) {
+                            if (buf[i] ~ /^[ \t]*[Ss][Ii][Gg][Nn][Ee][Dd]-[Bb][Yy]:/) {
+                                buf[i] = "Signed-By: " newlist
+                            }
+                        }
+                    }
+                }
+            }
+            for (i = 1; i <= n; i++) print buf[i]
+            n = 0
+        }
+        BEGIN { instanza = 0; matchstanza = 0; hassb = 0; sbcount = 0; n = 0 }
         {
             if ($0 ~ /^[ \t]*$/) {
-                closesb()
+                flush()
                 print
-                instanza = 0; matchstanza = 0; hassb = 0
+                instanza = 0; matchstanza = 0; hassb = 0; sbcount = 0; sbvalue = ""
                 next
             }
             if ($0 ~ /^[ \t]*[Tt][Yy][Pp][Ee][Ss]:/) {
-                closesb()
-                instanza = 1; matchstanza = 0; hassb = 0
+                flush()
+                instanza = 1; matchstanza = 0; hassb = 0; sbcount = 0; sbvalue = ""
             } else if (instanza && $0 ~ /^[ \t]*[Uu][Rr][Ii][Ss]:/) {
                 if (uris_match($0)) matchstanza = 1
             } else if (instanza && $0 ~ /^[ \t]*[Ss][Ii][Gg][Nn][Ee][Dd]-[Bb][Yy]:/) {
-                hassb = 1
+                hassb = 1; sbcount++
+                sbvalue = $0; sub(/^[^:]*:[ \t]*/, "", sbvalue)
             }
-            print
+            buf[++n] = $0
         }
-        END { closesb() }
+        END { flush() }
     ' "$f" > "$tmp"
 
     if ! diff -q "$f" "$tmp" >/dev/null 2>&1; then
         mv "$tmp" "$f"
-        echo -e "${GREEN}✔ Signed-By añadido en $f${NC}"
+        echo -e "${GREEN}✔ Signed-By añadido/actualizado en $f${NC}"
     else
         rm -f "$tmp"
     fi
@@ -278,7 +344,7 @@ reference_key_in_sources() {
         [ -f "$f" ] && add_signed_by "$f" "$repo" "$keyring"
     done
 
-    for f in /etc/apt/sources.list "$SOURCES_LIST_D"/*.list; do
+    for f in "$SOURCES_LIST_MAIN" "$SOURCES_LIST_D"/*.list; do
         [ -f "$f" ] && convert_list_entries "$f" "$repo" "$keyring"
     done
 }
@@ -289,8 +355,9 @@ reference_key_in_sources() {
 #    y están referenciadas por algún .sources (Signed-By). Si una clave no está
 #    referenciada, el keyring se conserva y se avisa, para no romper apt.
 clean_trusted_gpg_d() {
-    local dir="/etc/apt/trusted.gpg.d"
-    local f fpr keyfile sb sbfile mimetype allsafe dst
+    local dir="$TRUSTED_GPG_D"
+    local sources_main="$SOURCES_LIST_MAIN"
+    local f fpr keyfile sb sbfile mimetype allsafe dst keyring_map
     [ -d "$dir" ] || return 0
     echo -e "${CYAN}Cleaning $dir...${NC}"
 
@@ -300,9 +367,9 @@ clean_trusted_gpg_d() {
         [ -f "$f" ] || continue
         dst="$KEYRING_DIR/$(basename "$f")"
         [ -f "$dst" ] || continue
-        if grep -rl -F "$f" /etc/apt/sources.list "$SOURCES_LIST_D"/*.sources 2>/dev/null | grep -q .; then
+        if grep -rl -F "$f" "$sources_main" "$SOURCES_LIST_D"/*.sources 2>/dev/null | grep -q .; then
             sed -i -e "s#Signed-By:[[:space:]]*$f#Signed-By: $dst#" -e "s#signed-by=$f#signed-by=$dst#" \
-                /etc/apt/sources.list "$SOURCES_LIST_D"/*.sources 2>/dev/null
+                "$sources_main" "$SOURCES_LIST_D"/*.sources 2>/dev/null
             echo -e "${GREEN}✔ Signed-By references to $f repointed to $dst${NC}"
         fi
     done
@@ -320,15 +387,32 @@ clean_trusted_gpg_d() {
         elif [ -f "$sb" ]; then
             LC_ALL=C gpg --no-default-keyring --keyring="$sb" --with-colons --list-keys 2>/dev/null | awk -F: '/^fpr/{print $10}' >> "$REFERENCED_FPRS"
         fi
-    done < <(grep -h -i '^[[:space:]]*Signed-By:' "$SOURCES_LIST_D"/*.sources /etc/apt/sources.list 2>/dev/null | sed 's/^[^:]*:[[:space:]]*//' | tr ', ' '\n')
+    done < <(grep -h -i '^[[:space:]]*Signed-By:' "$SOURCES_LIST_D"/*.sources "$sources_main" 2>/dev/null | sed 's/^[^:]*:[[:space:]]*//' | tr ', ' '\n')
     sort -u "$REFERENCED_FPRS" -o "$REFERENCED_FPRS"
+
+    # v4: precargar las huellas de $KEYRING_DIR UNA sola vez ("huella ruta").
+    # Antes se lanzaba un gpg --list-keys por cada huella de cada fichero y cada
+    # keyring (bucle anidado); ahora solo se consulta este mapa con awk.
+    keyring_map=$(mktemp)
+    for keyfile in "$KEYRING_DIR"/*.gpg; do
+        [ -f "$keyfile" ] || continue
+        LC_ALL=C gpg --no-default-keyring --keyring="$keyfile" --with-colons --list-keys 2>/dev/null \
+            | awk -F: -v kf="$keyfile" '/^fpr/{print $10 " " kf}' >> "$keyring_map"
+    done
 
     for f in "$dir"/*; do
         [ -f "$f" ] || continue
         mimetype=$(file --mime "$f" 2>/dev/null)
         if [[ "$mimetype" != *"charset=binary"* ]]; then
-            echo -e "${CYAN}Removing ASCII key file $f (not usable as trusted keyring)${NC}"
-            rm -f "$f"
+            # FIX 1 (2026-12-24): apt SI acepta claves ASCII armored (.asc), tanto
+            # en trusted.gpg.d como referenciadas por Signed-By:. Borrarlas rompia
+            # repositorios (caso pdciesvj: claves .asc del upgrade oficial Zentyal 8.1).
+            # No se borran automaticamente: solo se informa.
+            if grep -r -q -F "$f" "$sources_main" "$SOURCES_LIST_D"/*.sources "$SOURCES_LIST_D"/*.list 2>/dev/null; then
+                echo -e "${CYAN}Keeping ASCII key file $f (referenced by Signed-By/signed-by; apt accepts ASCII armored keys)${NC}"
+            else
+                echo -e "${CYAN}Keeping ASCII key file $f (not referenced; manual review recommended)${NC}"
+            fi
             continue
         fi
         # Comprobar que TODAS las claves del keyring están en /usr/share/keyrings
@@ -336,14 +420,8 @@ clean_trusted_gpg_d() {
         allsafe="yes"
         while read -r fpr; do
             [ -z "$fpr" ] && continue
-            found=""
-            for keyfile in "$KEYRING_DIR"/*.gpg; do
-                [ -f "$keyfile" ] || continue
-                if LC_ALL=C gpg --no-default-keyring --keyring="$keyfile" --with-colons --list-keys 2>/dev/null | grep -q "$fpr"; then
-                    found="$keyfile"
-                    break
-                fi
-            done
+            # Primera ruta del mapa cuya huella coincide (mismo orden que antes)
+            found=$(awk -v f="$fpr" '$1 == f {sub(/^[^ ]* /, ""); print; exit}' "$keyring_map")
             if [ -z "$found" ]; then
                 allsafe="no"
                 break
@@ -360,7 +438,7 @@ clean_trusted_gpg_d() {
             rm -f "$f"
         fi
     done
-    rm -f "$REFERENCED_FPRS"
+    rm -f "$REFERENCED_FPRS" "$keyring_map"
 }
 
 # Elimina los ficheros .gpg de /usr/share/keyrings y /etc/apt/keyrings que no
@@ -368,14 +446,15 @@ clean_trusted_gpg_d() {
 # protegiendo aquellos que pertenecen a paquetes instalados del sistema (dpkg -S).
 remove_unreferenced_keyrings() {
     local ref_list dir kf real_kf entry
+    local sources_main="$SOURCES_LIST_MAIN"
     echo -e "${CYAN}Checking for unreferenced .gpg keyring files...${NC}"
     ref_list=$(mktemp)
 
     # 1. Extraer rutas referenciadas en .sources (Signed-By:) y .list (signed-by=)
     {
-        grep -h -i '^[[:space:]]*Signed-By:' /etc/apt/sources.list "$SOURCES_LIST_D"/*.sources 2>/dev/null \
+        grep -h -i '^[[:space:]]*Signed-By:' "$sources_main" "$SOURCES_LIST_D"/*.sources 2>/dev/null \
             | sed 's/^[^:]*:[[:space:]]*//' | tr ', ' '\n'
-        grep -h -i '^[[:space:]]*deb' /etc/apt/sources.list "$SOURCES_LIST_D"/*.list 2>/dev/null \
+        grep -h -i '^[[:space:]]*deb' "$sources_main" "$SOURCES_LIST_D"/*.list 2>/dev/null \
             | grep -Eo 'signed-by=[^] ,]+' | sed 's/^signed-by=//'
     } | while IFS= read -r entry; do
         entry=$(echo "$entry" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
@@ -392,7 +471,7 @@ remove_unreferenced_keyrings() {
     done | sort -u > "$ref_list"
 
     # 2. Revisar los .gpg en /usr/share/keyrings y /etc/apt/keyrings
-    for dir in "$KEYRING_DIR" "/etc/apt/keyrings"; do
+    for dir in "$KEYRING_DIR" "$APT_KEYRINGS_DIR"; do
         [ -d "$dir" ] || continue
         for kf in "$dir"/*.gpg; do
             [ -f "$kf" ] || continue
@@ -405,6 +484,14 @@ remove_unreferenced_keyrings() {
 
             # Si no está en la lista de referenciados, eliminarlo
             if ! grep -Fxq "$real_kf" "$ref_list" && ! grep -Fxq "$kf" "$ref_list"; then
+                # FIX 4 (2026-12-24): no borrar keyrings creados/actualizados en ESTA
+                # ejecucion aunque no hayan quedado referenciados: un fallo de
+                # asociacion no debe destruir la clave recien descargada.
+                if [ -n "$RUN_KEYRINGS_FILE" ] && [ -f "$RUN_KEYRINGS_FILE" ] && \
+                   grep -Fxq "$kf" "$RUN_KEYRINGS_FILE" 2>/dev/null; then
+                    echo -e "${CYAN}Keeping $kf (created/updated in this run but not referenced; manual review)${NC}"
+                    continue
+                fi
                 echo -e "${GREEN}Removing unreferenced keyring file: $kf${NC}"
                 rm -f "$kf"
             fi
@@ -429,7 +516,7 @@ find_keyring_for_repo() {
         rm -f "$tmp"
         return 1
     fi
-    for kf in /etc/apt/trusted.gpg.d/*; do
+    for kf in "$TRUSTED_GPG_D"/*; do
         [ -f "$kf" ] || continue
         kfbin="$kf"
         mimetype=$(file --mime "$kf" 2>/dev/null)
@@ -449,47 +536,218 @@ find_keyring_for_repo() {
     return 1
 }
 
-# Mueve un keyring de trusted.gpg.d a /usr/share/keyrings. Si ya existe uno
-# con el mismo nombre, concatena los paquetes y elimina el original.
-# IMPORTANTE: el mensaje informativo va a stderr (>&2) para que stdout devuelva
-# exclusivamente la ruta limpia $dst.
-migrate_keyring() {
-    local src="$1"
-    local dst="$KEYRING_DIR/$(basename "$1")"
-    if [ "$src" != "$dst" ]; then
-        if [ -e "$dst" ]; then
-            cat "$src" >> "$dst"
-            rm -f "$src"
-        else
-            mv "$src" "$dst"
-            chmod 644 "$dst"
+# --- MEJORA v2 (2026-12-24): migración de trusted.gpg.d a /usr/share/keyrings ---
+# Las claves .asc (ASCII armored) se convierten primero a .gpg (dearmor), se
+# mueven a $KEYRING_DIR y se actualizan las referencias Signed-By:/signed-by=
+# en las fuentes. El original solo se elimina DESPUES de verificar que el
+# destino es válido y que ya no queda ninguna referencia al original.
+
+# ¿Está una ruta referenciada en alguna fuente? (solo ficheros existentes)
+is_referenced() {
+    local p="$1" f
+    for f in "$SOURCES_LIST_MAIN" "$SOURCES_LIST_D"/*.sources "$SOURCES_LIST_D"/*.list; do
+        [ -f "$f" ] || continue
+        if grep -q -F "$p" "$f" 2>/dev/null; then return 0; fi
+    done
+    return 1
+}
+
+# Huellas (fpr) de un keyring, dearmorizando sobre la marcha si es ASCII.
+keyring_fprs() {
+    local kf="$1" tmp
+    if file --mime "$kf" 2>/dev/null | grep -q 'charset=binary'; then
+        LC_ALL=C gpg --no-default-keyring --keyring="$kf" --with-colons --list-keys 2>/dev/null | awk -F: '/^fpr/{print $10}'
+    else
+        tmp=$(mktemp)
+        if gpg --yes --dearmor -o "$tmp" "$kf" >/dev/null 2>&1; then
+            LC_ALL=C gpg --no-default-keyring --keyring="$tmp" --with-colons --list-keys 2>/dev/null | awk -F: '/^fpr/{print $10}'
         fi
-        echo -e "${GREEN}✔ Keyring moved to $dst${NC}" >&2
+        rm -f "$tmp"
     fi
+}
+
+# Migra UN keyring a $KEYRING_DIR/<nombre>.gpg (dearmor si es .asc) y fusiona
+# solo las huellas que falten si el destino ya existe. NO borra el original.
+# stdout: ruta $dst limpia; mensajes informativos por stderr.
+migrate_one_keyring() {
+    local src="$1" base dst tmp_src tmp_dst fpr dst_fprs src_fprs
+    base=$(basename "$src"); base="${base%.*}"
+    dst="$KEYRING_DIR/$base.gpg"
+    if [ "$src" = "$dst" ]; then printf '%s\n' "$dst"; return 0; fi
+
+    tmp_src=$(mktemp)
+    if file --mime "$src" 2>/dev/null | grep -q 'charset=binary'; then
+        if ! cp "$src" "$tmp_src"; then
+            rm -f "$tmp_src"
+            return 1
+        fi
+    else
+        if ! gpg --yes --dearmor -o "$tmp_src" "$src" >/dev/null 2>&1; then
+            echo -e "${RED}✖ No se pudo convertir $src a binario; se conserva el original${NC}" >&2
+            rm -f "$tmp_src"
+            return 1
+        fi
+    fi
+    if ! gpg --no-default-keyring --keyring="$tmp_src" --list-keys >/dev/null 2>&1; then
+        echo -e "${RED}✖ $src no contiene claves GPG válidas; se conserva el original${NC}" >&2
+        rm -f "$tmp_src"
+        return 1
+    fi
+    src_fprs=$(keyring_fprs "$tmp_src")
+    if [ -z "$src_fprs" ]; then
+        echo -e "${RED}✖ No se pudieron leer las huellas de $src; se conserva el original${NC}" >&2
+        rm -f "$tmp_src"
+        return 1
+    fi
+
+    if [ ! -e "$dst" ]; then
+        if ! mv "$tmp_src" "$dst" || ! chmod 644 "$dst"; then
+            echo -e "${RED}✖ No se pudo instalar $dst; se conserva el original${NC}" >&2
+            rm -f "$tmp_src"
+            return 1
+        fi
+        echo -e "${GREEN}✔ Keyring migrado a $dst${NC}" >&2
+        printf '%s\n' "$dst"
+        return 0
+    fi
+
+    if ! tmp_dst=$(mktemp "$KEYRING_DIR/.launchpad-getkeys.XXXXXX"); then
+        rm -f "$tmp_src"
+        return 1
+    fi
+    if file --mime "$dst" 2>/dev/null | grep -q 'charset=binary'; then
+        if ! cp "$dst" "$tmp_dst"; then
+            rm -f "$tmp_src" "$tmp_dst"
+            return 1
+        fi
+    else
+        if ! gpg --yes --dearmor -o "$tmp_dst" "$dst" >/dev/null 2>&1; then
+            echo -e "${RED}✖ No se pudo convertir $dst; no se modifica el destino${NC}" >&2
+            rm -f "$tmp_src" "$tmp_dst"
+            return 1
+        fi
+    fi
+
+    dst_fprs=$(keyring_fprs "$tmp_dst")
+    for fpr in $src_fprs; do
+        if ! grep -qxF "$fpr" <<< "$dst_fprs"; then
+            if ! gpg --no-default-keyring --keyring="$tmp_src" --export "$fpr" 2>/dev/null >> "$tmp_dst"; then
+                echo -e "${RED}✖ No se pudo exportar $fpr; no se modifica el destino${NC}" >&2
+                rm -f "$tmp_src" "$tmp_dst"
+                return 1
+            fi
+            dst_fprs=$(keyring_fprs "$tmp_dst")
+        fi
+    done
+
+    dst_fprs=$(keyring_fprs "$tmp_dst")
+    for fpr in $src_fprs; do
+        if ! grep -qxF "$fpr" <<< "$dst_fprs"; then
+            echo -e "${RED}✖ Falta $fpr tras la fusión; no se modifica el destino${NC}" >&2
+            rm -f "$tmp_src" "$tmp_dst"
+            return 1
+        fi
+    done
+    if ! gpg --no-default-keyring --keyring="$tmp_dst" --list-keys >/dev/null 2>&1; then
+        echo -e "${RED}✖ El keyring fusionado no es válido; no se modifica el destino${NC}" >&2
+        rm -f "$tmp_src" "$tmp_dst"
+        return 1
+    fi
+    if ! chmod 644 "$tmp_dst" || ! mv "$tmp_dst" "$dst"; then
+        echo -e "${RED}✖ No se pudo sustituir $dst; se conserva el original${NC}" >&2
+        rm -f "$tmp_src" "$tmp_dst"
+        return 1
+    fi
+    rm -f "$tmp_src"
+    echo -e "${GREEN}✔ $src fusionado en $dst existente${NC}" >&2
     printf '%s\n' "$dst"
 }
 
-# Conversión proactiva (-c): para cada entrada de fuentes sin Signed-By,
-# descubre qué keyring de trusted.gpg.d firma su InRelease, migra el keyring
-# a /usr/share/keyrings, referencia las entradas (convirtiendo a deb822 las
-# one-line) y limpia trusted.gpg.d.
-proactive_convert() {
-    local f uri suite kf dst mappings
-    echo -e "${CYAN}Proactive conversion to deb822...${NC}"
-    mappings=$(mktemp)
-
-    # Entradas one-line (.list y sources.list) sin signed-by=
-    for f in /etc/apt/sources.list "$SOURCES_LIST_D"/*.list; do
+# Re-apunta las referencias Signed-By:/signed-by= de $old a $new en las fuentes.
+# Mensajes a stderr para no contaminar stdout de quien captura el resultado.
+repoint_references() {
+    local old="$1" new="$2" f old_esc new_esc
+    [ "$old" = "$new" ] && return 0
+    old_esc=$(printf '%s' "$old" | sed 's/[][\\.*^$|]/\\&/g')
+    new_esc=$(printf '%s' "$new" | sed 's/[&|\\]/\\&/g')
+    for f in "$SOURCES_LIST_MAIN" "$SOURCES_LIST_D"/*.sources "$SOURCES_LIST_D"/*.list; do
         [ -f "$f" ] || continue
-        while read -r uri suite; do
-            [ -n "$uri" ] && [ -n "$suite" ] || continue
-            if kf=$(find_keyring_for_repo "$uri" "$suite"); then
-                dst=$(migrate_keyring "$kf")
-                if [[ "$dst" == /* && -f "$dst" ]]; then
-                    printf '%s|%s\n' "$uri" "$dst" >> "$mappings"
-                fi
-            fi
-        done < <(awk '
+        if grep -q -F "$old" "$f" 2>/dev/null; then
+            sed -i "/Signed-By\|signed-by/ s|$old_esc|$new_esc|g" "$f"
+            echo -e "${GREEN}✔ Referencias a $old actualizadas a $new en $f${NC}" >&2
+        fi
+    done
+}
+
+# Borra el original solo si el destino contiene todas sus huellas, está
+# referenciado y el original ya no lo está. Si no, se conserva y se avisa.
+remove_migrated_source() {
+    local src="$1" dst="$2" fpr src_fprs dst_fprs
+    [ -f "$src" ] || return 0
+    if [ ! -f "$dst" ] || ! gpg --no-default-keyring --keyring="$dst" --list-keys >/dev/null 2>&1; then
+        echo -e "${CYAN}Keeping $src (destino no válido; revisión manual)${NC}" >&2
+        return 1
+    fi
+    src_fprs=$(keyring_fprs "$src")
+    dst_fprs=$(keyring_fprs "$dst")
+    if [ -z "$src_fprs" ] || [ -z "$dst_fprs" ]; then
+        echo -e "${CYAN}Keeping $src (no se pudieron comparar las huellas)${NC}" >&2
+        return 1
+    fi
+    for fpr in $src_fprs; do
+        if ! grep -qxF "$fpr" <<< "$dst_fprs"; then
+            echo -e "${CYAN}Keeping $src (falta $fpr en el destino)${NC}" >&2
+            return 1
+        fi
+    done
+    if is_referenced "$src" || ! is_referenced "$dst"; then
+        echo -e "${CYAN}Keeping $src (referencias de origen o destino sin migrar)${NC}" >&2
+        return 1
+    fi
+    if ! rm -f "$src"; then
+        echo -e "${RED}✖ No se pudo eliminar $src${NC}" >&2
+        return 1
+    fi
+    echo -e "${GREEN}✔ Original $src eliminado (migración verificada)${NC}" >&2
+}
+
+# Migra un keyring de trusted.gpg.d a $KEYRING_DIR y re-apunta sus referencias.
+# NO borra el original: lo hace remove_migrated_source cuando ya es seguro.
+# stdout: ruta $dst limpia (contrato que ya usaba proactive_convert).
+migrate_keyring() {
+    local src="$1" dst
+    if ! dst=$(migrate_one_keyring "$src"); then
+        return 1
+    fi
+    repoint_references "$src" "$dst"
+    printf '%s\n' "$dst"
+}
+
+# Fase A de -m: claves de trusted.gpg.d REFERENCIADAS por alguna fuente.
+migrate_referenced_keys() {
+    local f dst
+    echo -e "${CYAN}Migrating referenced keyrings from $TRUSTED_GPG_D to $KEYRING_DIR...${NC}"
+    for f in "$TRUSTED_GPG_D"/*; do
+        [ -f "$f" ] || continue
+        if ! is_referenced "$f"; then
+            continue
+        fi
+        echo -e "${CYAN}==> $f está referenciado; migrando${NC}"
+        if dst=$(migrate_keyring "$f"); then
+            remove_migrated_source "$f" "$dst"
+        else
+            echo -e "${RED}✖ No se pudo migrar $f; se conserva el original${NC}"
+        fi
+    done
+}
+
+# Repos ACTIVOS sin Signed-By/signed-by: imprime "uri suite" por línea.
+# Son los que pueden depender de claves de trusted.gpg.d sin referencia explícita.
+list_unprotected_repos() {
+    local f
+    for f in "$SOURCES_LIST_MAIN" "$SOURCES_LIST_D"/*.list; do
+        [ -f "$f" ] || continue
+        awk '
             {
                 if ($0 !~ /^[ \t]*deb(-src)?[ \t]/) next
                 if ($0 ~ /signed-by=/) next
@@ -498,21 +756,11 @@ proactive_convert() {
                 i = 2
                 if (t[i] ~ /^\[/) { while (t[i] !~ /\]$/ && i < n) i++; i++ }
                 if (i < n) print t[i], t[i+1]
-            }' "$f")
+            }' "$f"
     done
-
-    # Stanzas deb822 (.sources) sin Signed-By
     for f in "$SOURCES_LIST_D"/*.sources; do
         [ -f "$f" ] || continue
-        while read -r uri suite; do
-            [ -n "$uri" ] && [ -n "$suite" ] || continue
-            if kf=$(find_keyring_for_repo "$uri" "$suite"); then
-                dst=$(migrate_keyring "$kf")
-                if [[ "$dst" == /* && -f "$dst" ]]; then
-                    printf '%s|%s\n' "$uri" "$dst" >> "$mappings"
-                fi
-            fi
-        done < <(awk '
+        awk '
             function flush() {
                 if (instanza && hasuris && hassuite && !hassb) {
                     n = split(uris, u, /[ \t]+/)
@@ -527,15 +775,165 @@ proactive_convert() {
                 else if ($0 ~ /^[ \t]*[Ss]uites:/) { suite = $0; sub(/^[Ss]uites:[ \t]*/, "", suite); split(suite, s, /[ \t]+/); suite = s[1]; hassuite = 1 }
                 else if ($0 ~ /^[ \t]*[Ss]igned-[Bb]y:/) hassb = 1
             }
-            END { flush() }' "$f")
+            END { flush() }' "$f"
     done
+}
+
+is_fingerprint() {
+    local value="${1%!}"
+    [[ "$value" =~ ^[[:xdigit:]]{16,40}$ ]]
+}
+
+fpr_in_reference_file() {
+    local fpr="${1^^}" ref file="$2"
+    [ -f "$file" ] || return 1
+    while IFS= read -r ref; do
+        ref="${ref%!}"
+        [ -n "$ref" ] || continue
+        if [ "$fpr" = "${ref^^}" ] || [[ "$fpr" == *"${ref^^}" ]]; then
+            return 0
+        fi
+    done < "$file"
+    return 1
+}
+
+# Purga de trusted.gpg.d (v3): elimina duplicados que ya verifican desde
+# keyrings REFERENCIADOS y claves .gpg/.asc NO referenciadas.
+# Salvaguardas:
+#   * NUNCA borra una clave referenciada por Signed-By/signed-by.
+#   * No borra las que usa un repo sin Signed-By (se detecta con
+#     find_keyring_for_repo sobre su InRelease).
+#   * Si algún repo sin Signed-By no se puede verificar (red), conserva las no
+#     referenciadas no duplicadas, salvo PURGE_FORCE=yes (que solo omite esa
+#     verificación por red: nunca borra referenciadas ni claves en uso).
+purge_trusted_gpg_d() {
+    local f fprs fpr allref directref ref_file direct_ref_file protected_file unverifiable repo_uri repo_suite kf sb
+    echo -e "${CYAN}Purga de $TRUSTED_GPG_D: duplicados y claves no referenciadas...${NC}"
+    [ -d "$TRUSTED_GPG_D" ] || return 0
+    ref_file=$(mktemp)
+    direct_ref_file=$(mktemp)
+    protected_file=$(mktemp)
+
+    while IFS= read -r sb; do
+        sb=$(echo "$sb" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+        [ -z "$sb" ] && continue
+        if is_fingerprint "$sb"; then
+            printf '%s\n' "${sb%!}" >> "$direct_ref_file"
+            continue
+        fi
+        [[ "$sb" == /* ]] || continue
+        case "$sb" in "$TRUSTED_GPG_D"/*|/etc/apt/trusted.gpg) continue;; esac
+        if [ -d "$sb" ]; then
+            for kf in "$sb"/*; do [ -f "$kf" ] && keyring_fprs "$kf" >> "$ref_file"; done
+        elif [ -f "$sb" ]; then
+            keyring_fprs "$sb" >> "$ref_file"
+        fi
+    done < <(grep -h -i '^[[:space:]]*Signed-By:' "$SOURCES_LIST_MAIN" "$SOURCES_LIST_D"/*.sources 2>/dev/null | sed 's/^[^:]*:[[:space:]]*//' | tr ', ' '\n'
+             grep -h -i '^[[:space:]]*deb' "$SOURCES_LIST_MAIN" "$SOURCES_LIST_D"/*.list 2>/dev/null | grep -Eo 'signed-by=[^] ,]+' | sed 's/^signed-by=//')
+    sort -u "$ref_file" -o "$ref_file"
+    sort -u "$direct_ref_file" -o "$direct_ref_file"
+
+    unverifiable=0
+    while read -r repo_uri repo_suite; do
+        [ -n "$repo_uri" ] && [ -n "$repo_suite" ] || continue
+        if kf=$(find_keyring_for_repo "$repo_uri" "$repo_suite"); then
+            [ -n "$kf" ] && echo "$kf" >> "$protected_file"
+        else
+            unverifiable=1
+            echo -e "${CYAN}No se pudo verificar $repo_uri (red); las claves no referenciadas se conservan por seguridad${NC}"
+        fi
+    done < <(list_unprotected_repos)
+    sort -u "$protected_file" -o "$protected_file"
+
+    for f in "$TRUSTED_GPG_D"/*; do
+        [ -f "$f" ] || continue
+        if is_referenced "$f"; then
+            echo -e "${CYAN}Keeping $f (referenciada por Signed-By/signed-by; nunca se borra automaticamente)${NC}"
+            continue
+        fi
+        fprs=$(keyring_fprs "$f")
+        if [ -z "$fprs" ]; then
+            echo -e "${CYAN}Keeping $f (no se pudieron leer sus huellas; revisión manual)${NC}"
+            continue
+        fi
+        directref=0
+        for fpr in $fprs; do
+            if fpr_in_reference_file "$fpr" "$direct_ref_file"; then
+                directref=1
+                break
+            fi
+        done
+        if [ "$directref" = "1" ]; then
+            echo -e "${CYAN}Keeping $f (referenciada por fingerprint)${NC}"
+            continue
+        fi
+        if grep -Fxq "$f" "$protected_file"; then
+            echo -e "${CYAN}Keeping $f (la usa un repositorio sin Signed-By)${NC}"
+            continue
+        fi
+        if [ "$unverifiable" = "1" ] && [ "${PURGE_FORCE:-no}" != "yes" ]; then
+            echo -e "${CYAN}Keeping $f (no se pudieron verificar todos los repos; PURGE_FORCE=yes para forzar)${NC}"
+            continue
+        fi
+        allref=1
+        for fpr in $fprs; do
+            if ! grep -Fxq "$fpr" "$ref_file"; then allref=0; break; fi
+        done
+        if [ "$allref" = "1" ]; then
+            rm -f "$f"
+            echo -e "${GREEN}✔ Eliminada $f (duplicada: ya verifica desde un keyring referenciado)${NC}"
+            continue
+        fi
+        rm -f "$f"
+        echo -e "${GREEN}✔ Eliminada $f (no referenciada y sin repositorio que la necesite)${NC}"
+    done
+    rm -f "$ref_file" "$direct_ref_file" "$protected_file"
+}
+
+# Opción -m: migración completa de trusted.gpg.d a /usr/share/keyrings.
+# Fase A: claves referenciadas. Fase B: repos sin Signed-By que dependen de
+# trusted.gpg.d (proactive_convert, que ahora también convierte .asc y
+# re-apunta). Fase C: aviso de lo que quede sin identificar.
+migrate_trusted_gpg_d() {
+    echo -e "${WHITE}\n=== Migración de $TRUSTED_GPG_D a $KEYRING_DIR (opción -m) ===${NC}"
+    echo -e "${CYAN}Fase A: claves referenciadas por Signed-By/signed-by${NC}"
+    migrate_referenced_keys
+    echo -e "${CYAN}Fase B: repositorios sin Signed-By que dependen de $TRUSTED_GPG_D${NC}"
+    proactive_convert
+    echo -e "${CYAN}Fase C: purga de duplicados y no referenciadas en $TRUSTED_GPG_D${NC}"
+    purge_trusted_gpg_d
+}
+
+# Conversión proactiva (-c): para cada entrada de fuentes sin Signed-By,
+# descubre qué keyring de trusted.gpg.d firma su InRelease, migra el keyring
+# a /usr/share/keyrings, referencia las entradas (convirtiendo a deb822 las
+# one-line) y limpia trusted.gpg.d.
+proactive_convert() {
+    local uri suite kf dst mappings
+    echo -e "${CYAN}Proactive conversion to deb822...${NC}"
+    mappings=$(mktemp)
+
+    # Repos sin Signed-By/signed-by (one-line y deb822): lista comun con purge.
+    # v4: antes habia dos awk duplicados aqui y en list_unprotected_repos; ademas
+    # ahora se respeta SOURCES_LIST_MAIN (antes /etc/apt/sources.list hardcodeado).
+    while read -r uri suite; do
+        [ -n "$uri" ] && [ -n "$suite" ] || continue
+        if kf=$(find_keyring_for_repo "$uri" "$suite"); then
+            dst=$(migrate_keyring "$kf")
+            if [[ "$dst" == /* && -f "$dst" ]]; then
+                printf '%s|%s|%s\n' "$uri" "$dst" "$kf" >> "$mappings"
+            fi
+        fi
+    done < <(list_unprotected_repos)
 
     # Referenciar cada repositorio con su keyring migrado
     if [ -s "$mappings" ]; then
-        while IFS='|' read -r uri dst; do
+        while IFS='|' read -r uri dst kf; do
             [ -n "$uri" ] && [ -n "$dst" ] || continue
             echo -e "${CYAN}==> Referencing $uri with $dst${NC}"
             reference_key_in_sources "$uri" "$dst"
+            # El original solo se elimina cuando el destino ya está referenciado
+            [ -n "$kf" ] && remove_migrated_source "$kf" "$dst"
         done < <(sort -u "$mappings")
     else
         echo -e "${CYAN}No repositories found depending on /etc/apt/trusted.gpg.d.${NC}"
@@ -638,15 +1036,19 @@ fi
 
 REMOVE_EXPIRED_KEYS="no"
 PROACTIVE_CONVERT="no"
+MIGRATE_TRUSTED="no"
+PURGE_ONLY="no"
 
 [ -s /etc/default/launchpad-getkeys ] && . /etc/default/launchpad-getkeys
 
-while getopts "k:p:rchf\?" opt; do
+while getopts "k:p:rchmPf\?" opt; do
     case "$opt" in
         k ) KEYSERVER="$OPTARG" ;;
         p ) PROXY="$OPTARG" ;;
         r ) REMOVE_EXPIRED_KEYS="yes" ;;
         c ) PROACTIVE_CONVERT="yes" ;;
+        m ) MIGRATE_TRUSTED="yes" ;;
+        P ) PURGE_ONLY="yes" ;;
         f ) FORCE_UPDATE=1 ;;
         h | \? ) HELP ;;
     esac
@@ -697,18 +1099,32 @@ DISTRO_ID=$(grep '^ID=' /etc/os-release | cut -d'=' -f2 | tr -d '"')
 # Ejecutar instalación condicional
 install_keyring_if_missing "$DISTRO_ID"
 mkdir -p "$KEYRING_DIR" "$SOURCES_LIST_D"
+# FIX 4: registro de keyrings creados/actualizados en esta ejecucion
+RUN_KEYRINGS_FILE=$(mktemp)
 
-# Remove previous automatic import files (keyrings and their .sources references,
-# both in the old trusted.gpg.d location and the new keyrings location)
-OLD_FILES=( $(find "$KEYRING_DIR" /etc/apt/trusted.gpg.d -maxdepth 1 -type f -name 'launchpad-getkeys_imported____*' 2>/dev/null) )
-OLD_SOURCES=( $(find "$SOURCES_LIST_D" -maxdepth 1 -type f -name 'launchpad-getkeys_imported____*.sources' 2>/dev/null) )
-if [[ ${#OLD_FILES[@]} -gt 0 || ${#OLD_SOURCES[@]} -gt 0 ]]; then
-    echo -e "${CYAN}Deleting ${#OLD_FILES[@]} old keyring file(s) and ${#OLD_SOURCES[@]} old .sources file(s)...${NC}"
-    rm -f "${OLD_FILES[@]}" "${OLD_SOURCES[@]}"
+# FIX 5 (2026-12-24): se ELIMINA el borrado automatico de importaciones anteriores
+# (launchpad-getkeys_imported____*). Borrar keyrings referenciados dejaba Signed-By:
+# colgados (NO_PUBKEY en la siguiente ejecucion) y borrar los .sources propios
+# eliminaba repositorios cuya entrada .list original habia quedado comentada al
+# convertirla a deb822. La limpieza de keyrings no referenciados la realiza
+# remove_unreferenced_keyrings al final; los .sources no se borran automaticamente.
+# Para revisar importaciones antiguas a mano:
+#   grep -r 'launchpad-getkeys_imported____' /etc/apt/sources.list /etc/apt/sources.list.d/
+
+# Purga de trusted.gpg.d (opción -P): limpieza puntual y sale sin hacer update
+if [[ "$PURGE_ONLY" == "yes" ]]; then
+    purge_trusted_gpg_d
+    exit 0
+fi
+
+# Migración completa de trusted.gpg.d (opción -m), antes de detectar claves
+# ausentes. Incluye la conversión proactiva de -c (fase B).
+if [[ "$MIGRATE_TRUSTED" == "yes" ]]; then
+    migrate_trusted_gpg_d
 fi
 
 # Conversión proactiva a deb822 (opción -c), antes de detectar claves ausentes
-if [[ "$PROACTIVE_CONVERT" == "yes" ]]; then
+if [[ "$PROACTIVE_CONVERT" == "yes" && "$MIGRATE_TRUSTED" != "yes" ]]; then
     proactive_convert
 fi
 
@@ -765,6 +1181,7 @@ while read -r repo keys; do
     # Final validation: ensure file is valid GPG and reference it from the sources
     if [ -f "$current_repo" ] && gpg --no-default-keyring --keyring "$current_repo" --list-keys >/dev/null 2>&1; then
         chmod 644 "$current_repo"
+        echo "$current_repo" >> "$RUN_KEYRINGS_FILE"
         echo -e "${GREEN}✔ Key(s) successfully saved in ${current_repo}${NC}"
 
         # deb822: referenciar el keyring desde el archivo de fuentes del repositorio
@@ -783,5 +1200,6 @@ clean_trusted_gpg_d
 # Eliminar ficheros .gpg de /usr/share/keyrings y /etc/apt/keyrings que ya no estén referenciados
 remove_unreferenced_keyrings
 
+rm -f "$RUN_KEYRINGS_FILE"
 echo -e "${GREEN}\nDone. Run 'sudo apt-get update' again to verify that no key errors remain.${NC}"
 #rm -f "$UPDATE_LOG"
