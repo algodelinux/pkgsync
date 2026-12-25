@@ -44,4 +44,8 @@ fi
 
 [ -f /etc/sudoers ] && sed -i '/pkgsync.*/d' /etc/sudoers 2>&1>/dev/null
 
+install -D -o root -g root -m 0644 /usr/share/pkgsync/sudoers.d/pkgsync /etc/sudoers.d/pkgsync
+
+#DEBHELPER#
+
 exit 0
