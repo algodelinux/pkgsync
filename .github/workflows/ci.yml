@@ -45,6 +45,15 @@ jobs:
             echo "No se encontraron scripts shell"
           fi
 
+  regression-tests:
+    name: Pruebas de regresión
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: launchpad-getkeys
+        run: tests/launchpad-getkeys-regression.sh
+
   python-syntax:
     name: Sintaxis de scripts Python
     runs-on: ubuntu-latest

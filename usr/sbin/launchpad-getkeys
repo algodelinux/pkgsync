@@ -209,10 +209,14 @@ add_signed_by() {
                         path = trim(p[i])
                         if (path == "") continue
                         if (path == keyring) kpresent = 1
-                        if (system("test -e \"" path "\"") == 0) {
-                            newlist = (newlist == "" ? path : newlist ", " path)
+                        if (path ~ /^\// && path ~ /^\/[A-Za-z0-9_.\/@%+=:-]+$/) {
+                            if (system("test -e \"" path "\"") == 0) {
+                                newlist = (newlist == "" ? path : newlist ", " path)
+                            } else {
+                                changed = 1
+                            }
                         } else {
-                            changed = 1
+                            newlist = (newlist == "" ? path : newlist ", " path)
                         }
                     }
                     if (changed) {
@@ -566,56 +570,96 @@ keyring_fprs() {
 # solo las huellas que falten si el destino ya existe. NO borra el original.
 # stdout: ruta $dst limpia; mensajes informativos por stderr.
 migrate_one_keyring() {
-    local src="$1" base dst tmp_src tmp_dst fpr dst_fprs
+    local src="$1" base dst tmp_src tmp_dst fpr dst_fprs src_fprs
     base=$(basename "$src"); base="${base%.*}"
     dst="$KEYRING_DIR/$base.gpg"
     if [ "$src" = "$dst" ]; then printf '%s\n' "$dst"; return 0; fi
 
     tmp_src=$(mktemp)
     if file --mime "$src" 2>/dev/null | grep -q 'charset=binary'; then
-        cp "$src" "$tmp_src"
+        if ! cp "$src" "$tmp_src"; then
+            rm -f "$tmp_src"
+            return 1
+        fi
     else
-        # Convertir .asc (ASCII armored) a .gpg antes de moverla
         if ! gpg --yes --dearmor -o "$tmp_src" "$src" >/dev/null 2>&1; then
             echo -e "${RED}✖ No se pudo convertir $src a binario; se conserva el original${NC}" >&2
-            rm -f "$tmp_src"; return 1
+            rm -f "$tmp_src"
+            return 1
         fi
     fi
     if ! gpg --no-default-keyring --keyring="$tmp_src" --list-keys >/dev/null 2>&1; then
         echo -e "${RED}✖ $src no contiene claves GPG válidas; se conserva el original${NC}" >&2
-        rm -f "$tmp_src"; return 1
+        rm -f "$tmp_src"
+        return 1
     fi
-
-    if [ -e "$dst" ] && ! file --mime "$dst" 2>/dev/null | grep -q 'charset=binary'; then
-        # Destino existente en ASCII: dearmorizarlo antes de fusionar
-        tmp_dst=$(mktemp)
-        if gpg --yes --dearmor -o "$tmp_dst" "$dst" >/dev/null 2>&1; then
-            mv "$tmp_dst" "$dst"
-        else
-            rm -f "$tmp_dst"
-        fi
+    src_fprs=$(keyring_fprs "$tmp_src")
+    if [ -z "$src_fprs" ]; then
+        echo -e "${RED}✖ No se pudieron leer las huellas de $src; se conserva el original${NC}" >&2
+        rm -f "$tmp_src"
+        return 1
     fi
 
     if [ ! -e "$dst" ]; then
-        mv "$tmp_src" "$dst"
-        chmod 644 "$dst"
+        if ! mv "$tmp_src" "$dst" || ! chmod 644 "$dst"; then
+            echo -e "${RED}✖ No se pudo instalar $dst; se conserva el original${NC}" >&2
+            rm -f "$tmp_src"
+            return 1
+        fi
         echo -e "${GREEN}✔ Keyring migrado a $dst${NC}" >&2
-    else
-        # v4: leer las huellas del destino una sola vez en vez de un gpg por huella.
-        # Tras cada exportacion se recalculan: gpg --export de una primaria incluye
-        # tambien sus subclaves, y hay que evitar exportarlas dos veces.
-        dst_fprs=$(keyring_fprs "$dst")
-        for fpr in $(keyring_fprs "$tmp_src"); do
-            if ! grep -qxF "$fpr" <<< "$dst_fprs"; then
-                gpg --no-default-keyring --keyring="$tmp_src" --export "$fpr" 2>/dev/null >> "$dst"
-                dst_fprs=$(keyring_fprs "$dst")
-                echo -e "${GREEN}✔ Clave $fpr añadida a $dst (ya existía)${NC}" >&2
-            fi
-        done
-        rm -f "$tmp_src"
-        chmod 644 "$dst"
-        echo -e "${GREEN}✔ $src fusionado en $dst existente${NC}" >&2
+        printf '%s\n' "$dst"
+        return 0
     fi
+
+    if ! tmp_dst=$(mktemp "$KEYRING_DIR/.launchpad-getkeys.XXXXXX"); then
+        rm -f "$tmp_src"
+        return 1
+    fi
+    if file --mime "$dst" 2>/dev/null | grep -q 'charset=binary'; then
+        if ! cp "$dst" "$tmp_dst"; then
+            rm -f "$tmp_src" "$tmp_dst"
+            return 1
+        fi
+    else
+        if ! gpg --yes --dearmor -o "$tmp_dst" "$dst" >/dev/null 2>&1; then
+            echo -e "${RED}✖ No se pudo convertir $dst; no se modifica el destino${NC}" >&2
+            rm -f "$tmp_src" "$tmp_dst"
+            return 1
+        fi
+    fi
+
+    dst_fprs=$(keyring_fprs "$tmp_dst")
+    for fpr in $src_fprs; do
+        if ! grep -qxF "$fpr" <<< "$dst_fprs"; then
+            if ! gpg --no-default-keyring --keyring="$tmp_src" --export "$fpr" 2>/dev/null >> "$tmp_dst"; then
+                echo -e "${RED}✖ No se pudo exportar $fpr; no se modifica el destino${NC}" >&2
+                rm -f "$tmp_src" "$tmp_dst"
+                return 1
+            fi
+            dst_fprs=$(keyring_fprs "$tmp_dst")
+        fi
+    done
+
+    dst_fprs=$(keyring_fprs "$tmp_dst")
+    for fpr in $src_fprs; do
+        if ! grep -qxF "$fpr" <<< "$dst_fprs"; then
+            echo -e "${RED}✖ Falta $fpr tras la fusión; no se modifica el destino${NC}" >&2
+            rm -f "$tmp_src" "$tmp_dst"
+            return 1
+        fi
+    done
+    if ! gpg --no-default-keyring --keyring="$tmp_dst" --list-keys >/dev/null 2>&1; then
+        echo -e "${RED}✖ El keyring fusionado no es válido; no se modifica el destino${NC}" >&2
+        rm -f "$tmp_src" "$tmp_dst"
+        return 1
+    fi
+    if ! chmod 644 "$tmp_dst" || ! mv "$tmp_dst" "$dst"; then
+        echo -e "${RED}✖ No se pudo sustituir $dst; se conserva el original${NC}" >&2
+        rm -f "$tmp_src" "$tmp_dst"
+        return 1
+    fi
+    rm -f "$tmp_src"
+    echo -e "${GREEN}✔ $src fusionado en $dst existente${NC}" >&2
     printf '%s\n' "$dst"
 }
 
@@ -635,18 +679,36 @@ repoint_references() {
     done
 }
 
-# Borra el original solo si el destino es válido y el original ya no está
-# referenciado en ninguna fuente. Si no, se conserva y se avisa.
+# Borra el original solo si el destino contiene todas sus huellas, está
+# referenciado y el original ya no lo está. Si no, se conserva y se avisa.
 remove_migrated_source() {
-    local src="$1" dst="$2"
+    local src="$1" dst="$2" fpr src_fprs dst_fprs
     [ -f "$src" ] || return 0
-    if [ -f "$dst" ] && gpg --no-default-keyring --keyring="$dst" --list-keys >/dev/null 2>&1 && \
-       ! is_referenced "$src"; then
-        rm -f "$src"
-        echo -e "${GREEN}✔ Original $src eliminado (migrado y sin referencias)${NC}" >&2
-    else
-        echo -e "${CYAN}Keeping $src (destino no válido o aún referenciado; revisión manual)${NC}" >&2
+    if [ ! -f "$dst" ] || ! gpg --no-default-keyring --keyring="$dst" --list-keys >/dev/null 2>&1; then
+        echo -e "${CYAN}Keeping $src (destino no válido; revisión manual)${NC}" >&2
+        return 1
     fi
+    src_fprs=$(keyring_fprs "$src")
+    dst_fprs=$(keyring_fprs "$dst")
+    if [ -z "$src_fprs" ] || [ -z "$dst_fprs" ]; then
+        echo -e "${CYAN}Keeping $src (no se pudieron comparar las huellas)${NC}" >&2
+        return 1
+    fi
+    for fpr in $src_fprs; do
+        if ! grep -qxF "$fpr" <<< "$dst_fprs"; then
+            echo -e "${CYAN}Keeping $src (falta $fpr en el destino)${NC}" >&2
+            return 1
+        fi
+    done
+    if is_referenced "$src" || ! is_referenced "$dst"; then
+        echo -e "${CYAN}Keeping $src (referencias de origen o destino sin migrar)${NC}" >&2
+        return 1
+    fi
+    if ! rm -f "$src"; then
+        echo -e "${RED}✖ No se pudo eliminar $src${NC}" >&2
+        return 1
+    fi
+    echo -e "${GREEN}✔ Original $src eliminado (migración verificada)${NC}" >&2
 }
 
 # Migra un keyring de trusted.gpg.d a $KEYRING_DIR y re-apunta sus referencias.
@@ -717,6 +779,24 @@ list_unprotected_repos() {
     done
 }
 
+is_fingerprint() {
+    local value="${1%!}"
+    [[ "$value" =~ ^[[:xdigit:]]{16,40}$ ]]
+}
+
+fpr_in_reference_file() {
+    local fpr="${1^^}" ref file="$2"
+    [ -f "$file" ] || return 1
+    while IFS= read -r ref; do
+        ref="${ref%!}"
+        [ -n "$ref" ] || continue
+        if [ "$fpr" = "${ref^^}" ] || [[ "$fpr" == *"${ref^^}" ]]; then
+            return 0
+        fi
+    done < "$file"
+    return 1
+}
+
 # Purga de trusted.gpg.d (v3): elimina duplicados que ya verifican desde
 # keyrings REFERENCIADOS y claves .gpg/.asc NO referenciadas.
 # Salvaguardas:
@@ -727,15 +807,21 @@ list_unprotected_repos() {
 #     referenciadas no duplicadas, salvo PURGE_FORCE=yes (que solo omite esa
 #     verificación por red: nunca borra referenciadas ni claves en uso).
 purge_trusted_gpg_d() {
-    local f fprs fpr allref ref_file protected_file unverifiable repo_uri repo_suite kf sb
+    local f fprs fpr allref directref ref_file direct_ref_file protected_file unverifiable repo_uri repo_suite kf sb
     echo -e "${CYAN}Purga de $TRUSTED_GPG_D: duplicados y claves no referenciadas...${NC}"
     [ -d "$TRUSTED_GPG_D" ] || return 0
-    ref_file=$(mktemp); protected_file=$(mktemp)
+    ref_file=$(mktemp)
+    direct_ref_file=$(mktemp)
+    protected_file=$(mktemp)
 
-    # 1) Huellas de keyrings REFERENCIADOS fuera de trusted.gpg.d (dearmor si .asc)
     while IFS= read -r sb; do
         sb=$(echo "$sb" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         [ -z "$sb" ] && continue
+        if is_fingerprint "$sb"; then
+            printf '%s\n' "${sb%!}" >> "$direct_ref_file"
+            continue
+        fi
+        [[ "$sb" == /* ]] || continue
         case "$sb" in "$TRUSTED_GPG_D"/*|/etc/apt/trusted.gpg) continue;; esac
         if [ -d "$sb" ]; then
             for kf in "$sb"/*; do [ -f "$kf" ] && keyring_fprs "$kf" >> "$ref_file"; done
@@ -745,8 +831,8 @@ purge_trusted_gpg_d() {
     done < <(grep -h -i '^[[:space:]]*Signed-By:' "$SOURCES_LIST_MAIN" "$SOURCES_LIST_D"/*.sources 2>/dev/null | sed 's/^[^:]*:[[:space:]]*//' | tr ', ' '\n'
              grep -h -i '^[[:space:]]*deb' "$SOURCES_LIST_MAIN" "$SOURCES_LIST_D"/*.list 2>/dev/null | grep -Eo 'signed-by=[^] ,]+' | sed 's/^signed-by=//')
     sort -u "$ref_file" -o "$ref_file"
+    sort -u "$direct_ref_file" -o "$direct_ref_file"
 
-    # 2) Claves de trusted en USO por repos sin Signed-By
     unverifiable=0
     while read -r repo_uri repo_suite; do
         [ -n "$repo_uri" ] && [ -n "$repo_suite" ] || continue
@@ -754,12 +840,11 @@ purge_trusted_gpg_d() {
             [ -n "$kf" ] && echo "$kf" >> "$protected_file"
         else
             unverifiable=1
-            echo -e "${CYAN}No se pudo verificar $repo_uri (red); las no referenciadas se conservan por seguridad${NC}"
+            echo -e "${CYAN}No se pudo verificar $repo_uri (red); las claves no referenciadas se conservan por seguridad${NC}"
         fi
     done < <(list_unprotected_repos)
     sort -u "$protected_file" -o "$protected_file"
 
-    # 3) Borrado con criterios
     for f in "$TRUSTED_GPG_D"/*; do
         [ -f "$f" ] || continue
         if is_referenced "$f"; then
@@ -771,6 +856,25 @@ purge_trusted_gpg_d() {
             echo -e "${CYAN}Keeping $f (no se pudieron leer sus huellas; revisión manual)${NC}"
             continue
         fi
+        directref=0
+        for fpr in $fprs; do
+            if fpr_in_reference_file "$fpr" "$direct_ref_file"; then
+                directref=1
+                break
+            fi
+        done
+        if [ "$directref" = "1" ]; then
+            echo -e "${CYAN}Keeping $f (referenciada por fingerprint)${NC}"
+            continue
+        fi
+        if grep -Fxq "$f" "$protected_file"; then
+            echo -e "${CYAN}Keeping $f (la usa un repositorio sin Signed-By)${NC}"
+            continue
+        fi
+        if [ "$unverifiable" = "1" ] && [ "${PURGE_FORCE:-no}" != "yes" ]; then
+            echo -e "${CYAN}Keeping $f (no se pudieron verificar todos los repos; PURGE_FORCE=yes para forzar)${NC}"
+            continue
+        fi
         allref=1
         for fpr in $fprs; do
             if ! grep -Fxq "$fpr" "$ref_file"; then allref=0; break; fi
@@ -780,18 +884,10 @@ purge_trusted_gpg_d() {
             echo -e "${GREEN}✔ Eliminada $f (duplicada: ya verifica desde un keyring referenciado)${NC}"
             continue
         fi
-        if grep -Fxq "$f" "$protected_file"; then
-            echo -e "${CYAN}Keeping $f (la usa un repositorio sin Signed-By)${NC}"
-            continue
-        fi
-        if [ "$unverifiable" = "1" ] && [ "${PURGE_FORCE:-no}" != "yes" ]; then
-            echo -e "${CYAN}Keeping $f (no referenciada, pero no se pudieron verificar todos los repos; PURGE_FORCE=yes para forzar)${NC}"
-            continue
-        fi
         rm -f "$f"
         echo -e "${GREEN}✔ Eliminada $f (no referenciada y sin repositorio que la necesite)${NC}"
     done
-    rm -f "$ref_file" "$protected_file"
+    rm -f "$ref_file" "$direct_ref_file" "$protected_file"
 }
 
 # Opción -m: migración completa de trusted.gpg.d a /usr/share/keyrings.
