@@ -1,3 +1,13 @@
+pkgsync (3.28-1) ubuntu; urgency=medium
+
+  * Force replacement of /etc/sudoers.d/pkgsync on every package
+    configuration. The file is now generated from /usr/share/pkgsync
+    instead of being managed as a dpkg conffile; local modifications
+    from previous versions are preserved as .dpkg-bak
+  * tests: cover sudoers migration, reinstallation and purge
+
+ -- Esteban M. Navas Martín <algodelinux@gmail.com>  Sun, 27 Dec 2026 23:28:58 +0000
+
 pkgsync (3.28) ubuntu; urgency=medium
 
   * scripts: preserve paths with spaces, use exact package matching and
