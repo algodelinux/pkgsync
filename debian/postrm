@@ -7,6 +7,7 @@ SERVICE_NAME="getty@tty12.service"
 # Al purgar se eliminan los directorios de listas .d (datos del usuario);
 # al desinstalar sin purgar se conservan.
 if [ "$1" = "purge" ]; then
+   rm -f /etc/sudoers.d/pkgsync
    rm -rf /etc/pkgsync/musthave.d /etc/pkgsync/mayhave.d /etc/pkgsync/maynothave.d
    rmdir /etc/pkgsync 2>/dev/null || true
 fi
@@ -31,5 +32,7 @@ if [ -d "/var/home/pkgsync" ]; then
 fi
 
 rm -f /etc/apt/apt.conf.d/99kernel-count
+
+#DEBHELPER#
 
 exit 0

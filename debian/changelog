@@ -1,3 +1,12 @@
+pkgsync (3.26-2) ubuntu; urgency=medium
+
+  * Force replacement of /etc/sudoers.d/pkgsync on every package
+    configuration. The file is now generated from /usr/share/pkgsync
+    instead of being managed as a dpkg conffile; local modifications
+    from previous versions are preserved as .dpkg-bak
+
+ -- Esteban M. Navas Martín <algodelinux@gmail.com>  Fri, 25 Dec 2026 20:05:24 +0000
+
 pkgsync (3.26-1) ubuntu; urgency=medium
 
   * softwareupdate: install_shim_if_uefi no longer prints the
