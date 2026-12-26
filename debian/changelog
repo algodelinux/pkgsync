@@ -1,3 +1,14 @@
+pkgsync (3.27) ubuntu; urgency=medium
+
+  * launchpad-getkeys: preserve protected keys and verify migrations before
+    removing source keyrings
+  * softwareupdate: configure kernel retention before APT and purge only
+    after successful package configuration
+  * pkgsync: share the kernel policy helper and use dpkg as source of truth
+  * tests: add launchpad-getkeys and kernel policy regression coverage
+
+ -- Esteban M. Navas Martín <algodelinux@gmail.com>  Sat, 26 Dec 2026 11:13:11 +0000
+
 pkgsync (3.26-1) ubuntu; urgency=medium
 
   * softwareupdate: install_shim_if_uefi no longer prints the

@@ -23,7 +23,7 @@ fi
 set -e
 set -o noglob
 export DEBIAN_FRONTEND=noninteractive
-export VERSION=3.26
+export VERSION=3.27
 
 RED='\e[0;31m'
 GREEN='\e[0;32m'
@@ -1072,19 +1072,11 @@ solveapterrors() {
 }
 
 ensure_kernels() {
-  if [ "$PURGE_OLD_KERNELS" = "yes" ]; then
-     echo "APT::NeverAutoRemove::KernelCount \"$KEEP_LAST_KERNELS\";" > /etc/apt/apt.conf.d/99kernel-count
-
-     # Excluir los kernels de nube del conteo antes de decidir si hay demasiados
-     NUM_INSTALLED_KERNELS=$(find /boot -name "vmlinuz-*" | sed -e "s/^\/boot\/vmlinuz-//" | grep -Ev -- '-(aws|azure|gcp|oracle|nvidia|iotg|lowlatency|intel-iotg)$' | awk -F'[.-]' '{print $1"\t"$2"\t"$3"\t"$4"\t"$0}' | sort -k1 -k2 -k3 -k4 -n | cut -f5 | wc -l)
-
-     if [[ "$NUM_INSTALLED_KERNELS" -gt "$KEEP_LAST_KERNELS" ]]; then
-        # Eliminar kernels antiguos siempre y cuando se haya elegido esta opción y se encuentre /usr/sbin/purge-old-kernels
-        if [ -x /usr/sbin/purge-old-kernels ]; then
-           wait_while_locked; /usr/sbin/purge-old-kernels -s --keep "$KEEP_LAST_KERNELS" -qy
-        fi
-     fi
-  fi
+  [ "$PURGE_OLD_KERNELS" = "yes" ] || return 0
+  wait_while_locked
+  PKGSYNC_PURGE_OLD_KERNELS_OVERRIDE="$PURGE_OLD_KERNELS" \
+  PKGSYNC_KEEP_LAST_KERNELS_OVERRIDE="$KEEP_LAST_KERNELS" \
+  /usr/lib/pkgsync/ensure-kernels
 }
 
 launchpad_getkeys() {
