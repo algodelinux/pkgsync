@@ -597,8 +597,12 @@ fi
 
 # Si existen paquetes deb actualizables, los actualizamos
 UPDATES=$(apt-get -s upgrade | grep "Inst" | wc -l)
+UPGRADE_OK=true
 if [ "$UPDATES" -gt 0 ]; then
-   [ -x $APT_COMMAND ] && echo -e "${GREEN}\nActualizando paquetes...\n${NC}" && check_apt_update; disable_failed_repositories; $APT_COMMAND $APT_ARGS dist-upgrade; enable_repositories
+   [ -x $APT_COMMAND ] && echo -e "${GREEN}\nActualizando paquetes...\n${NC}" && check_apt_update
+   disable_failed_repositories
+   $APT_COMMAND $APT_ARGS dist-upgrade || UPGRADE_OK=false
+   enable_repositories
 else
    echo -e "\n${GREEN}Los paquetes deb del sistema se encuentran completamente actualizados.${NC}"
 fi
@@ -615,7 +619,7 @@ echo -e "${GREEN}\nRealizando limpieza de paquetes...\n${NC}"
 wait_while_locked; apt-get -fy install &&
 wait_while_locked; dpkg --configure -a &&
 wait_while_locked; rcpackages=$(dpkg -l | grep ^rc | awk '{print $2}'); if [ -n "$rcpackages" ]; then wait_while_locked; apt-get -y remove --purge $rcpackages; fi
-wait_while_locked; /usr/lib/pkgsync/ensure-kernels
+if [ "$UPGRADE_OK" = true ]; then wait_while_locked; /usr/lib/pkgsync/ensure-kernels; fi
 #wait_while_locked; apt-get -y --no-install-recommends autoremove &&
 wait_while_locked; $APT_COMMAND -y clean
 

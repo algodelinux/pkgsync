@@ -196,6 +196,74 @@ test_softwareupdate_runs_policy_after_upgrade_and_locks() {
         [ "$upgrade_line" -lt "$policy_line" ] && [ "$policy_line" -lt "$clean_line" ]
 }
 
+test_failed_upgrade_does_not_purge_kernels() {
+    setup_case
+    local mock_bin="$CASE/bin"
+    local apt_mock="$mock_bin/apt-get"
+    local upgrade_block="$CASE/upgrade-block.sh"
+    mkdir -p "$mock_bin"
+
+    cat > "$apt_mock" <<'EOF'
+#!/bin/bash
+printf 'apt-get' >> "$CALL_LOG"
+printf ' %s' "$@" >> "$CALL_LOG"
+printf '\n' >> "$CALL_LOG"
+case " $* " in
+    *" -s upgrade "*)
+        printf 'Inst linux-image-generic [6.8.0-3]\n'
+        ;;
+    *" dist-upgrade "*)
+        exit 1
+        ;;
+esac
+exit 0
+EOF
+
+    cat > "$mock_bin/dpkg" <<'EOF'
+#!/bin/bash
+printf 'dpkg' >> "$CALL_LOG"
+printf ' %s' "$@" >> "$CALL_LOG"
+printf '\n' >> "$CALL_LOG"
+exit 0
+EOF
+
+    chmod 755 "$apt_mock" "$mock_bin/dpkg"
+
+    awk '
+        /^# Si existen paquetes deb actualizables/ { copy = 1 }
+        copy { print }
+        /wait_while_locked; \/usr\/lib\/pkgsync\/ensure-kernels/ { exit }
+    ' "$PROJECT_ROOT/usr/sbin/softwareupdate" |
+        sed -e "s|/usr/lib/pkgsync/ensure-kernels|$PURGE_BIN|g" \
+            -e "s|/usr/bin/flatpak|$CASE/flatpak-absent|g" \
+            -e "s|/usr/bin/snap|$CASE/snap-absent|g" \
+            > "$upgrade_block"
+
+    grep -qF 'dist-upgrade' "$upgrade_block" &&
+        grep -qF "$PURGE_BIN" "$upgrade_block" || return 1
+
+    PATH="$mock_bin:$PATH" \
+        CALL_LOG="$CALL_LOG" \
+        APT_COMMAND="$apt_mock" \
+        APT_ARGS="--auto-remove" \
+        bash -c '
+            wait_while_locked() { :; }
+            check_apt_update() { :; }
+            disable_failed_repositories() { :; }
+            enable_repositories() { :; }
+            . "$1"
+        ' _ "$upgrade_block" > "$CASE/output.log" 2>&1
+
+    grep -qF 'dist-upgrade' "$CALL_LOG" &&
+        grep -qF -- '-fy install' "$CALL_LOG" &&
+        grep -qF -- '--configure -a' "$CALL_LOG" || return 1
+
+    if grep -qF 'purge' "$CALL_LOG"; then
+        printf 'purge was attempted after a failed dist-upgrade\n' >&2
+        return 1
+    fi
+}
+
 test_pkgsync_passes_processed_configuration() {
     local script="$PROJECT_ROOT/usr/sbin/pkgsync"
     grep -qF "PKGSYNC_PURGE_OLD_KERNELS_OVERRIDE=\"\$PURGE_OLD_KERNELS\"" "$script" &&
@@ -213,6 +281,7 @@ run_test 'cloud kernels are excluded from the count' test_cloud_kernels_are_excl
 run_test 'caller overrides take precedence' test_caller_overrides_take_precedence
 run_test 'missing purge binary is not an error' test_missing_purge_binary_is_not_an_error
 run_test 'softwareupdate runs the policy after upgrading and waiting for locks' test_softwareupdate_runs_policy_after_upgrade_and_locks
+run_test 'failed upgrade does not purge kernels' test_failed_upgrade_does_not_purge_kernels
 run_test 'pkgsync passes its processed configuration' test_pkgsync_passes_processed_configuration
 
 printf '1..%d\n' "$TESTS"
