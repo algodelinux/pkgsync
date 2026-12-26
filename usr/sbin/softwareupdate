@@ -10,7 +10,7 @@ APT_COMMAND=$(command -v apt-get)
 #[ -z "$APT_COMMAND" ] && APT_COMMAND=$(command -v aptitude)
 
 APT_ARGS="--yes --quiet --allow-downgrades --allow-change-held-packages --fix-missing \
-        --fix-broken --auto-remove --allow-unauthenticated \
+        --fix-broken --allow-unauthenticated \
         --show-upgraded \
         --option Dpkg::Options::=--force-confdef --option Dpkg::Options::=--force-confold"
 
@@ -584,20 +584,23 @@ fi
 trap "rm -f $lockfile" EXIT
 touch $lockfile
 
+/usr/lib/pkgsync/ensure-kernels --configure-only || exit 1
+
 # Obtenemos claves públicas de repositorios si se encuentra launchpad-getkeys
 [ -x /usr/sbin/launchpad-getkeys ] && echo -e "${GREEN}\nObteniendo claves públicas de repositorios...${NC}" && /usr/sbin/launchpad-getkeys
 
 # Resolvemos errores de apt, si los hay
 wait_while_locked; solveapterrors
 
+UPGRADE_OK=true
+
 # Instalamos el paquete linux-headers-generic-hwe-22.04 si el paquete linux-image-generic-hwe-22.04 se encuentra instalado
 if dpkg -l | grep -q "^ii  linux-image-generic-hwe-22.04 " && ! dpkg -l | grep -q "ii  linux-headers-generic-hwe-22.04 "; then
-   $APT_COMMAND $APT_ARGS install linux-headers-generic-hwe-22.04
+   $APT_COMMAND $APT_ARGS install linux-headers-generic-hwe-22.04 || UPGRADE_OK=false
 fi
 
 # Si existen paquetes deb actualizables, los actualizamos
 UPDATES=$(apt-get -s upgrade | grep "Inst" | wc -l)
-UPGRADE_OK=true
 if [ "$UPDATES" -gt 0 ]; then
    [ -x $APT_COMMAND ] && echo -e "${GREEN}\nActualizando paquetes...\n${NC}" && check_apt_update
    disable_failed_repositories
@@ -616,10 +619,17 @@ fi
 # Realizamos limpieza de paquetes
 echo -e "${GREEN}\nRealizando limpieza de paquetes...\n${NC}"
 
-wait_while_locked; apt-get -fy install &&
-wait_while_locked; dpkg --configure -a &&
-wait_while_locked; rcpackages=$(dpkg -l | grep ^rc | awk '{print $2}'); if [ -n "$rcpackages" ]; then wait_while_locked; apt-get -y remove --purge $rcpackages; fi
-if [ "$UPGRADE_OK" = true ]; then wait_while_locked; /usr/lib/pkgsync/ensure-kernels; fi
+wait_while_locked
+apt-get -fy install || UPGRADE_OK=false
+wait_while_locked
+dpkg --configure -a || UPGRADE_OK=false
+wait_while_locked
+rcpackages=$(dpkg -l | grep ^rc | awk '{print $2}')
+if [ -n "$rcpackages" ]; then
+   wait_while_locked
+   apt-get -y remove --purge $rcpackages || UPGRADE_OK=false
+fi
+if [ "$UPGRADE_OK" = true ]; then wait_while_locked; /usr/lib/pkgsync/ensure-kernels --purge-only || exit 1; fi
 #wait_while_locked; apt-get -y --no-install-recommends autoremove &&
 wait_while_locked; $APT_COMMAND -y clean
 

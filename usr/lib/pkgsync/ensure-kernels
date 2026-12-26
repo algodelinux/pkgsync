@@ -1,5 +1,18 @@
 #!/bin/bash
 
+MODE="${1:-all}"
+if [ "$#" -gt 1 ]; then
+   echo "ERROR: too many arguments" >&2
+   exit 2
+fi
+case "$MODE" in
+   all|--configure-only|--purge-only) ;;
+   *)
+      echo "ERROR: unknown mode '$MODE'" >&2
+      exit 2
+      ;;
+esac
+
 CONFIG_FILE="${PKGSYNC_CONFIG_FILE:-/etc/default/pkgsync}"
 PURGE_OLD_KERNELS="no"
 KEEP_LAST_KERNELS="2"
@@ -14,7 +27,6 @@ fi
 
 PURGE_OLD_KERNELS="${PURGE_OLD_KERNELS:-no}"
 KEEP_LAST_KERNELS="${KEEP_LAST_KERNELS:-2}"
-BOOT_DIR="${PKGSYNC_BOOT_DIR:-/boot}"
 KERNEL_COUNT_FILE="${PKGSYNC_KERNEL_COUNT_FILE:-/etc/apt/apt.conf.d/99kernel-count}"
 PURGE_OLD_KERNELS_BIN="${PKGSYNC_PURGE_OLD_KERNELS_BIN:-/usr/sbin/purge-old-kernels}"
 
@@ -25,12 +37,16 @@ if ! [[ "$KEEP_LAST_KERNELS" =~ ^[1-9][0-9]*$ ]]; then
    exit 1
 fi
 
-if ! printf 'APT::NeverAutoRemove::KernelCount "%s";\n' "$KEEP_LAST_KERNELS" > "$KERNEL_COUNT_FILE"; then
-   echo "ERROR: No se pudo escribir $KERNEL_COUNT_FILE" >&2
-   exit 1
+if [ "$MODE" != "--purge-only" ]; then
+   if ! printf 'APT::NeverAutoRemove::KernelCount "%s";\n' "$KEEP_LAST_KERNELS" > "$KERNEL_COUNT_FILE"; then
+      echo "ERROR: No se pudo escribir $KERNEL_COUNT_FILE" >&2
+      exit 1
+   fi
 fi
 
-NUM_INSTALLED_KERNELS=$(find "$BOOT_DIR" -name "vmlinuz-*" -printf '%f\n' 2>/dev/null | sed -e 's/^vmlinuz-//' | grep -Ev -- '-(aws|azure|gcp|oracle|nvidia|iotg|lowlatency|intel-iotg)$' | awk -F'[.-]' '{print $1"\t"$2"\t"$3"\t"$4"\t"$0}' | sort -k1 -k2 -k3 -k4 -n | cut -f5 | wc -l)
+[ "$MODE" != "--configure-only" ] || exit 0
+
+NUM_INSTALLED_KERNELS=$(dpkg-query -W -f='${binary:Package}\t${db:Status-Abbrev}\n' 2>/dev/null | awk -F'\t' '$1 ~ /^(linux-image(-unsigned)?|proxmox-kernel)-[0-9]+\.[0-9]+\.[0-9]+/ && $2 ~ /^[rph ]*i/ {print $1}' | sed -e 's/^linux-image-unsigned-//' -e 's/^linux-image-//' -e 's/^proxmox-kernel-//' | grep -Ev -- '-(aws|azure|gcp|oracle|nvidia|iotg|lowlatency|intel-iotg)$' | sort -uV | wc -l)
 
 if [ "$NUM_INSTALLED_KERNELS" -gt "$KEEP_LAST_KERNELS" ] && [ -x "$PURGE_OLD_KERNELS_BIN" ]; then
    "$PURGE_OLD_KERNELS_BIN" -s --keep "$KEEP_LAST_KERNELS" -qy
