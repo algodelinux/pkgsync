@@ -1,0 +1,48 @@
+name: Crear Release con Mistral
+
+on:
+  push:
+    tags:
+      - 'v*' # Se ejecuta cada vez que subes un tag que empieza con "v"
+
+permissions:
+  contents: write # Permiso indispensable para crear la release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar código e historial
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Generar notas con Mistral
+        id: mistral
+        env:
+          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
+        run: |
+          # Obtiene los últimos commits desde el tag anterior
+          LOGS=$(git log $(git describe --tags --abbrev=0 HEAD^)..HEAD --oneline)
+          
+          # Llama a la API de Mistral para redactar las notas
+          RESPONSE=$(curl -s https://mistral.ai \
+            -H "Content-Type: application/json" \
+            -H "Authorization: Bearer $MISTRAL_API_KEY" \
+            -d "{
+              \"model\": \"mistral-small-latest\",
+              \"messages\": [{\"role\": \"user\", \"content\": \"Resume estos commits en notas de release claras y en español:\n$LOGS\"}]
+            }")
+          
+          NOTES=$(echo "$RESPONSE" | jq -r '.choices[0].message.content')
+          echo "notes<<EOF" >> $GITHUB_OUTPUT
+          echo "$NOTES" >> $GITHUB_OUTPUT
+          echo "EOF" >> $GITHUB_OUTPUT
+
+      - name: Publicar Release en GitHub
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ github.ref_name }}" \
+            --title "Release ${{ github.ref_name }}" \
+            --notes "${{ steps.mistral.outputs.notes }}"
