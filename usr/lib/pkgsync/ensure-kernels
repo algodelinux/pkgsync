@@ -1,0 +1,37 @@
+#!/bin/bash
+
+CONFIG_FILE="${PKGSYNC_CONFIG_FILE:-/etc/default/pkgsync}"
+PURGE_OLD_KERNELS="no"
+KEEP_LAST_KERNELS="2"
+[ -r "$CONFIG_FILE" ] && . "$CONFIG_FILE"
+
+if [ "${PKGSYNC_PURGE_OLD_KERNELS_OVERRIDE+x}" = "x" ]; then
+   PURGE_OLD_KERNELS="$PKGSYNC_PURGE_OLD_KERNELS_OVERRIDE"
+fi
+if [ "${PKGSYNC_KEEP_LAST_KERNELS_OVERRIDE+x}" = "x" ]; then
+   KEEP_LAST_KERNELS="$PKGSYNC_KEEP_LAST_KERNELS_OVERRIDE"
+fi
+
+PURGE_OLD_KERNELS="${PURGE_OLD_KERNELS:-no}"
+KEEP_LAST_KERNELS="${KEEP_LAST_KERNELS:-2}"
+BOOT_DIR="${PKGSYNC_BOOT_DIR:-/boot}"
+KERNEL_COUNT_FILE="${PKGSYNC_KERNEL_COUNT_FILE:-/etc/apt/apt.conf.d/99kernel-count}"
+PURGE_OLD_KERNELS_BIN="${PKGSYNC_PURGE_OLD_KERNELS_BIN:-/usr/sbin/purge-old-kernels}"
+
+[ "$PURGE_OLD_KERNELS" = "yes" ] || exit 0
+
+if ! [[ "$KEEP_LAST_KERNELS" =~ ^[1-9][0-9]*$ ]]; then
+   echo "ERROR: KEEP_LAST_KERNELS must be a positive integer (got '$KEEP_LAST_KERNELS')" >&2
+   exit 1
+fi
+
+if ! printf 'APT::NeverAutoRemove::KernelCount "%s";\n' "$KEEP_LAST_KERNELS" > "$KERNEL_COUNT_FILE"; then
+   echo "ERROR: No se pudo escribir $KERNEL_COUNT_FILE" >&2
+   exit 1
+fi
+
+NUM_INSTALLED_KERNELS=$(find "$BOOT_DIR" -name "vmlinuz-*" -printf '%f\n' 2>/dev/null | sed -e 's/^vmlinuz-//' | grep -Ev -- '-(aws|azure|gcp|oracle|nvidia|iotg|lowlatency|intel-iotg)$' | awk -F'[.-]' '{print $1"\t"$2"\t"$3"\t"$4"\t"$0}' | sort -k1 -k2 -k3 -k4 -n | cut -f5 | wc -l)
+
+if [ "$NUM_INSTALLED_KERNELS" -gt "$KEEP_LAST_KERNELS" ] && [ -x "$PURGE_OLD_KERNELS_BIN" ]; then
+   "$PURGE_OLD_KERNELS_BIN" -s --keep "$KEEP_LAST_KERNELS" -qy
+fi

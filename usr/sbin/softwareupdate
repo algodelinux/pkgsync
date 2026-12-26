@@ -615,6 +615,7 @@ echo -e "${GREEN}\nRealizando limpieza de paquetes...\n${NC}"
 wait_while_locked; apt-get -fy install &&
 wait_while_locked; dpkg --configure -a &&
 wait_while_locked; rcpackages=$(dpkg -l | grep ^rc | awk '{print $2}'); if [ -n "$rcpackages" ]; then wait_while_locked; apt-get -y remove --purge $rcpackages; fi
+wait_while_locked; /usr/lib/pkgsync/ensure-kernels
 #wait_while_locked; apt-get -y --no-install-recommends autoremove &&
 wait_while_locked; $APT_COMMAND -y clean
 

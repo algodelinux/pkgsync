@@ -54,6 +54,9 @@ jobs:
       - name: launchpad-getkeys
         run: tests/launchpad-getkeys-regression.sh
 
+      - name: Política de kernels
+        run: tests/kernel-policy-test.sh
+
   python-syntax:
     name: Sintaxis de scripts Python
     runs-on: ubuntu-latest

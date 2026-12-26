@@ -226,7 +226,7 @@ Al instalar el paquete pkgsync, se instalan los siguientes scripts adicionales e
 - **musthave-build**: Create un fichero **/etc/pkgsync/musthave** a partir de la lista de paquetes instalados en el sistema en el momento de ejecutar el script. También crea los ficheros **/etc/pkgsync/mayhave** y **/etc/pkgsync/maynothave** si no existen.
 - **musthave-minimize**: Reduce la lista de paquetes incluidos en el fichero **/etc/pkgsync/musthave** eliminando aquellos nombres de paquetes ya incluidos en los ficheros alojados en el directorio **/etc/pkgsync/musthave.d/** y sus dependencias.
 - **purge-old-kernels**: Permite eliminar viejos kernels instalados en el sistema. Por defecto, desinstala todos, salvo los dos más recientes. Es posible indicar mediante parámetro el número de kernels que queramos conservar.
-- **softwareupdate**: Actualiza paquetes instalados mediante apt, flatpak, snap y realiza limpieza.
+- **softwareupdate**: Actualiza paquetes instalados mediante apt, flatpak, snap y realiza limpieza. Después de actualizar, aplica la misma política de kernels que `pkgsync`, usando la configuración de `/etc/default/pkgsync`.
 - **solve-apt-errors**: Trata de resolver posibles errores en los paquetes instalados.
 - **wait_for_apt_or_dpkg**: Permite realizar una espera mientras se esté realizando una actualización de índices o una actualización de paquetes.
 - **list-installed-kernels**: Muestra la lista de kernels instalados en el sistema.
