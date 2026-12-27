@@ -46,7 +46,7 @@ jobs:
           fi
 
       - name: ShellCheck en maintainer scripts y pruebas
-        run: shellcheck -x --severity=error debian/preinst debian/postinst debian/postrm tests/*.sh
+        run: shellcheck -x --severity=error debian/preinst debian/postinst debian/prerm debian/postrm tests/*.sh
 
   regression-tests:
     name: Pruebas de regresión
@@ -63,7 +63,7 @@ jobs:
       - name: Scripts del sistema
         run: tests/script-regressions.sh
 
-      - name: Reemplazo de sudoers
+      - name: Scripts maintainer y reemplazo de sudoers
         run: tests/sudoers-replacement-test.sh
 
       - name: Indicador de pkgsync
