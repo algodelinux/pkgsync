@@ -16,4 +16,4 @@ fi
 BACKUP_DIR="/var/backups"
 
 # Borramos el backup de los ficheros de fuentes
-[ -f $BACKUP_DIR/sources.list.tar.gz ] && rm -f $BACKUP_DIR/sources.list.tar.gz
+[ -f "$BACKUP_DIR/sources.list.tar.gz" ] && rm -f -- "$BACKUP_DIR/sources.list.tar.gz"

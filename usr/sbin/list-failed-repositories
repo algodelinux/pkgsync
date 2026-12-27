@@ -12,12 +12,20 @@ if (( $EUID != 0 )); then
    exit 1
 fi
 
+WORK_DIR=$(mktemp -d /tmp/list-failed-repositories.XXXXXX) || exit 1
+trap 'rm -rf -- "$WORK_DIR"' EXIT
+FAILED_REPOSITORIES="$WORK_DIR/failedrepositories"
+
 # Buscamos los repositorios que fallan
-LC_ALL=C apt-get update 2>&1 | grep '^Err:' | grep -Eo "(http|https)://[a-zA-Z0-9./?=_%-]*" > /tmp/failedrepositories
+LC_ALL=C apt-get update 2>&1 | grep '^Err:' | grep -Eo 'https?://[^[:space:]]+' | sort -u > "$FAILED_REPOSITORIES"
 
 # Listamos los repositorios que fallan de /etc/apt/sources.list.d
 while IFS= read -r repository; do
   [ -z "$repository" ] && continue
-  find /etc/apt/sources.list.d/ -iname "*.list" -exec grep -H -F "$repository" {} \; | cut -f1 -d":" | sort -u
-done < /tmp/failedrepositories
+  while IFS= read -r -d '' failedfilerepository; do
+    if [ -f "$failedfilerepository" ] && grep -qF -- "$repository" "$failedfilerepository"; then
+      printf '%s\n' "$failedfilerepository"
+    fi
+  done < <(find /etc/apt/sources.list.d/ -maxdepth 1 -type f -iname "*.list" -print0)
+done < "$FAILED_REPOSITORIES"
 

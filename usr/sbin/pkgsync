@@ -23,7 +23,7 @@ fi
 set -e
 set -o noglob
 export DEBIAN_FRONTEND=noninteractive
-export VERSION=3.27
+export VERSION=3.28
 
 RED='\e[0;31m'
 GREEN='\e[0;32m'
@@ -120,6 +120,7 @@ test_files () {
 
   local modo="${1:-all}"
   local filtro_modo=()
+  local fichero linea paquete rest
 
   case "$modo" in
     musthave)
@@ -144,10 +145,10 @@ test_files () {
   esac
 
   # Ejecución de find inyectando el filtro seleccionado y manteniendo las exclusiones comunes
-  for fichero in $(find /etc/pkgsync -type f "${filtro_modo[@]}" -not -name "*.all" -not -name "*.bak*" -not -name "*.[[:digit:]]*"); do
+  while IFS= read -r -d '' fichero; do
       if [ -s "$fichero" ]; then
-         for linea in $(sed '/^[[:blank:]]*#/d;s/#.*//;' "$fichero"); do
-            paquete=$(echo "$linea" | awk '{print $1}')
+         while IFS= read -r linea; do
+            IFS=$' \t' read -r paquete rest <<< "$linea"
 
             # Ignorar líneas vacías, meta-paquetes especiales, debtags y expresiones con comodines
             if [ -z "$paquete" ] || [ "$paquete" = "meta:current-kernel" ] || [[ "$paquete" == debtags:* ]] || echo "$paquete" | grep -Eq '[][*?()|~]'; then
@@ -157,9 +158,9 @@ test_files () {
             if LC_ALL=C apt-cache --quiet=0 policy "$paquete" 2>&1 | tr -d " " | grep -q -e 'Candidate:(none)' -e 'N:Unabletolocatepackage'; then
                echo -e "Package $paquete in file $fichero isn't in repositories" | tee -a /var/log/pkgsync/removefromlists.log
             fi
-         done
+         done < <(sed '/^[[:blank:]]*#/d;s/#.*//;' "$fichero")
       fi
-  done
+  done < <(find /etc/pkgsync -type f "${filtro_modo[@]}" -not -name "*.all" -not -name "*.bak*" -not -name "*.[[:digit:]]*" -print0)
 
   if [ -s /var/log/pkgsync/removefromlists.log ]; then
      echo -e "${GREEN}See /var/log/pkgsync/removefromlists.log${NC}"
@@ -179,13 +180,18 @@ remove_packages_from_lists () {
   :>/var/log/pkgsync/removedfromlists.log
 
   if [ -s /var/log/pkgsync/removefromlists.log ]; then
-     local paquete fichero paquete_escaped
+     local paquete fichero paquete_escaped linea
+     local regex='^Package ([^[:space:]]+) in file (.*) isn.t in repositories$'
      while IFS= read -r linea; do
         # Líneas con el formato:
         #   Package <paquete> in file <fichero> isn't in repositories
         # Un parseo por regex tolera rutas con espacios mejor que cut -d" "
-        set -- $(echo "$linea" | sed -n 's/^Package \([^ ]*\) in file \(.*\) isn.t in repositories$/\1 \2/p')
-        paquete="$1"; fichero="$2"
+        if [[ "$linea" =~ $regex ]]; then
+           paquete="${BASH_REMATCH[1]}"
+           fichero="${BASH_REMATCH[2]}"
+        else
+           continue
+        fi
 
         [ -z "$paquete" ] && continue
         [ ! -f "$fichero" ] && continue
@@ -208,22 +214,34 @@ remove_packages_from_lists () {
 }
 
 disable_failed_repositories () {
+  local repository failedfilerepository
   # Deshabilitamos los repositorios que fallan de /etc/apt/sources.list.d
-  if [ -s /tmp/failedrepositories ]; then
+  touch "$WORK_DIR/disabled-repositories"
+  if [ -s "$WORK_DIR/failedrepositories" ]; then
      while IFS= read -r repository; do
        [ -z "$repository" ] && continue
-       while IFS= read -r failedfilerepository; do
-         [ -f "$failedfilerepository" ] && mv -f "$failedfilerepository" "${failedfilerepository}.disabled"
-       done < <(find /etc/apt/sources.list.d/ -maxdepth 1 -iname "*.list" -exec grep -F -H "$repository" {} + 2>/dev/null | cut -d: -f1 | sort -u)
-     done < /tmp/failedrepositories
+       while IFS= read -r -d '' failedfilerepository; do
+         if [ -f "$failedfilerepository" ] && grep -qF -- "$repository" "$failedfilerepository"; then
+           if ! mv -f -- "$failedfilerepository" "${failedfilerepository}.disabled"; then
+             return 1
+           fi
+           printf '%s\0' "${failedfilerepository}.disabled" >> "$WORK_DIR/disabled-repositories"
+         fi
+       done < <(find /etc/apt/sources.list.d/ -maxdepth 1 -type f -iname "*.list" -print0 2>/dev/null)
+     done < "$WORK_DIR/failedrepositories"
   fi
 }
 
 enable_repositories () {
-  # Habilitamos los repositorios deshabilitados en /etc/apt/sources.list.d
-  while IFS= read -r file; do
-    [ -f "$file" ] && mv -f "$file" "${file%.disabled}"
-  done < <(find /etc/apt/sources.list.d/ -maxdepth 1 -iname "*.disabled" 2>/dev/null)
+  local file
+  if [ -f "$WORK_DIR/disabled-repositories" ]; then
+    while IFS= read -r -d '' file; do
+      if [ -f "$file" ]; then
+        mv -f -- "$file" "${file%.disabled}" || return 1
+      fi
+    done < "$WORK_DIR/disabled-repositories"
+    :> "$WORK_DIR/disabled-repositories"
+  fi
 }
 
 wait_while_locked () {
@@ -402,15 +420,35 @@ list_essential_packages() {
 
 merge_files() {
   if [ "$ENSURE_ESSENTIAL" = "yes" ]; then
-     list_essential_packages > /tmp/essential_packages
+     list_essential_packages > "$WORK_DIR/essential_packages"
   else
-     :> /tmp/essential_packages
+     :> "$WORK_DIR/essential_packages"
   fi
 
-  # Merge files
-  sort -u -o /etc/pkgsync/musthave.all $MUSTHAVE /etc/pkgsync/musthave.ies $(find /etc/pkgsync/musthave.d -mindepth 1 -maxdepth 1 -type f 2>/dev/null) /tmp/essential_packages
-  sort -u -o /etc/pkgsync/maynothave.all $MAYNOTHAVE /etc/pkgsync/maynothave.ies $(find /etc/pkgsync/maynothave.d -mindepth 1 -maxdepth 1 -type f 2>/dev/null)
-  sort -u -o /etc/pkgsync/mayhave.all $MAYHAVE /etc/pkgsync/mayhave.ies $(find /etc/pkgsync/mayhave.d -mindepth 1 -maxdepth 1 -type f 2>/dev/null)
+  local files=() fichero
+  [ -n "$MUSTHAVE" ] && files+=("$MUSTHAVE")
+  files+=(/etc/pkgsync/musthave.ies)
+  while IFS= read -r -d '' fichero; do
+     files+=("$fichero")
+  done < <(find /etc/pkgsync/musthave.d -mindepth 1 -maxdepth 1 -type f -print0 2>/dev/null)
+  files+=("$WORK_DIR/essential_packages")
+  sort -u -o /etc/pkgsync/musthave.all "${files[@]}"
+
+  files=()
+  [ -n "$MAYNOTHAVE" ] && files+=("$MAYNOTHAVE")
+  files+=(/etc/pkgsync/maynothave.ies)
+  while IFS= read -r -d '' fichero; do
+     files+=("$fichero")
+  done < <(find /etc/pkgsync/maynothave.d -mindepth 1 -maxdepth 1 -type f -print0 2>/dev/null)
+  sort -u -o /etc/pkgsync/maynothave.all "${files[@]}"
+
+  files=()
+  [ -n "$MAYHAVE" ] && files+=("$MAYHAVE")
+  files+=(/etc/pkgsync/mayhave.ies)
+  while IFS= read -r -d '' fichero; do
+     files+=("$fichero")
+  done < <(find /etc/pkgsync/mayhave.d -mindepth 1 -maxdepth 1 -type f -print0 2>/dev/null)
+  sort -u -o /etc/pkgsync/mayhave.all "${files[@]}"
 
   # Remove empty lines, blank spaces, tabs and comments, y reordenar con
   # LC_ALL=C para que comm funcione correctamente
@@ -420,12 +458,12 @@ merge_files() {
      LC_ALL=C sort -u -o "$f" "$f"
   done
 
-  sed 's/^ *//; s/ *$//; s/^\t*//; s/\t*$//; /^[[:blank:]]*#/d; s/#.*//; /^$/d' /etc/pkgsync/musthave.orphan | LC_ALL=C sort -u > /tmp/musthave.orphan.sorted
+  sed 's/^ *//; s/ *$//; s/^\t*//; s/\t*$//; /^[[:blank:]]*#/d; s/#.*//; /^$/d' /etc/pkgsync/musthave.orphan | LC_ALL=C sort -u > "$WORK_DIR/musthave.orphan.sorted"
 
   # Remove maynothave.all and musthave.orphan packages from musthave.all
-  LC_ALL=C comm -23 /etc/pkgsync/musthave.all /tmp/musthave.orphan.sorted > /tmp/musthave.all.tmp
-  LC_ALL=C comm -23 /tmp/musthave.all.tmp /etc/pkgsync/maynothave.all > /etc/pkgsync/musthave.all
-  rm -f /tmp/musthave.orphan.sorted /tmp/musthave.all.tmp
+  LC_ALL=C comm -23 /etc/pkgsync/musthave.all "$WORK_DIR/musthave.orphan.sorted" > "$WORK_DIR/musthave.all.tmp"
+  LC_ALL=C comm -23 "$WORK_DIR/musthave.all.tmp" /etc/pkgsync/maynothave.all > /etc/pkgsync/musthave.all
+  rm -f "$WORK_DIR/musthave.orphan.sorted" "$WORK_DIR/musthave.all.tmp"
 }
 
 simulate() {
@@ -514,9 +552,9 @@ run_aptitude() {
      while [ $retry -eq 1 ]; do
          echo "RUNNING: $COMMAND"
          # shellcheck disable=SC2086
-         wait_while_locked; LC_ALL=C $COMMAND | tee /tmp/apterrors || true
+         wait_while_locked; LC_ALL=C $COMMAND | tee "$WORK_DIR/apterrors" || true
 
-         problematic_package=$(grep -m 1 'Couldn'\''t find any package' /tmp/apterrors | cut -d'"' -f2)
+         problematic_package=$(grep -m 1 'Couldn'\''t find any package' "$WORK_DIR/apterrors" | cut -d'"' -f2)
 
          if [ -n "$problematic_package" ]; then
             echo -e "Package $problematic_package isn't in repositories" | tee -a /var/log/pkgsync/removefromlists.log
@@ -598,16 +636,23 @@ check_apt_update() {
     elif [ -f "$SRC_CACHE" ]; then
         LATEST_CACHE="$SRC_CACHE"
     else
-        :> /tmp/failedrepositories
+        :> "$WORK_DIR/failedrepositories"
         echo -e "${GREEN}No se encontraron archivos de caché de apt. Ejecutando 'apt-get update'...${NC}"
-        LC_ALL=C apt-get update 2>&1 | tee /tmp/apt_update.log | grep '^Err:' | grep -Eo "(http|https)://[a-zA-Z0-9./?=_%-]*" | sort -u > /tmp/failedrepositories || true
+        LC_ALL=C apt-get update 2>&1 | tee "$WORK_DIR/apt_update.log" | grep '^Err:' | grep -Eo 'https?://[^[:space:]]+' | sort -u > "$WORK_DIR/failedrepositories" || true
         return 0
     fi
 
     # Calcular antigüedad
-    local LAST_UPDATE=$(stat -c %Y "$LATEST_CACHE")
-    local CURRENT_TIME=$(date +%s)
-    local AGE=$((CURRENT_TIME - LAST_UPDATE))
+    local LAST_UPDATE CURRENT_TIME AGE
+    if ! LAST_UPDATE=$(stat -c %Y "$LATEST_CACHE"); then
+        echo -e "${RED}No se pudo leer la fecha de $LATEST_CACHE.${NC}" >&2
+        return 1
+    fi
+    if ! CURRENT_TIME=$(date +%s); then
+        echo -e "${RED}No se pudo obtener la hora actual.${NC}" >&2
+        return 1
+    fi
+    AGE=$((CURRENT_TIME - LAST_UPDATE))
 
     # Convertir AGE en días, horas, minutos
     local DAYS=$((AGE / 86400))
@@ -617,9 +662,9 @@ check_apt_update() {
 
     # Decidir si ejecutar apt-get update
     if [ "$AGE" -gt "$THRESHOLD_FOR_APT_UPDATE" ]; then
-        :> /tmp/failedrepositories
+        :> "$WORK_DIR/failedrepositories"
         echo -e "${GREEN}Han pasado ${AGE_HUMAN} desde la última actualización. Ejecutando 'apt-get update'...${NC}"
-        LC_ALL=C apt-get update 2>&1 | tee /tmp/apt_update.log | grep '^Err:' | grep -Eo "(http|https)://[a-zA-Z0-9./?=_%-]*" | sort -u > /tmp/failedrepositories || true
+        LC_ALL=C apt-get update 2>&1 | tee "$WORK_DIR/apt_update.log" | grep '^Err:' | grep -Eo 'https?://[^[:space:]]+' | sort -u > "$WORK_DIR/failedrepositories" || true
     fi
 }
 
@@ -694,15 +739,14 @@ reinstall_broken_dpkg() {
 }
 
 restore_ldconfig() {
-    local TMPDIR="/tmp/libc-bin-restore"
-    mkdir -p "$TMPDIR"
+    local TMPDIR="$WORK_DIR/libc-bin-restore"
 
     # Comprobación inicial
     if command -v ldconfig >/dev/null 2>&1; then
-        rm -rf "$TMPDIR"
         return 0
     fi
 
+    mkdir -p "$TMPDIR"
     echo -e "$WARN ldconfig no encontrado. Procediendo a restaurarlo..."
 
     local DISTRO VERSION_ID ARCH REPO PKG_VER PKG_VER_NO_EPOCH PKG_URL PKG_NAME PKG_PATH
@@ -722,10 +766,10 @@ restore_ldconfig() {
 
     case "$DISTRO" in
         ubuntu)
-            REPO="http://archive.ubuntu.com/ubuntu"
+            REPO="https://archive.ubuntu.com/ubuntu"
             ;;
         debian)
-            REPO="http://deb.debian.org/debian"
+            REPO="https://deb.debian.org/debian"
             ;;
         *)
             echo -e "$FAIL Distribución no soportada: $DISTRO"
@@ -750,7 +794,7 @@ restore_ldconfig() {
 
     if [ -z "$PKG_URL" ]; then
         echo -e "$FAIL No se pudo obtener la URL de libc-bin."
-        rm -rf "$TMPDIR"
+        rm -rf -- "$TMPDIR"
         return 1
     fi
 
@@ -760,7 +804,7 @@ restore_ldconfig() {
     echo -e "$LOG Descargando $PKG_NAME ..."
     if ! curl -fsSL -o "$PKG_PATH" "$PKG_URL"; then
         echo -e "$FAIL No se pudo descargar $PKG_NAME."
-        rm -rf "$TMPDIR"
+        rm -rf -- "$TMPDIR"
         return 1
     fi
 
@@ -770,7 +814,7 @@ restore_ldconfig() {
 
     if [ ! -f "$TMPDIR/extracted/sbin/ldconfig" ]; then
         echo -e "${FAIL}No se encontró ldconfig dentro del paquete descargado."
-        rm -rf "$TMPDIR"
+        rm -rf -- "$TMPDIR"
         return 1
     fi
 
@@ -794,7 +838,7 @@ restore_ldconfig() {
 
     # Limpieza
     echo -e "${INFO}Limpiando archivos temporales..."
-    rm -rf "$TMPDIR"
+    rm -rf -- "$TMPDIR"
 
     echo -e "$OK Proceso completado. ldconfig debería estar operativo."
 }
@@ -821,15 +865,13 @@ get_disk_by_id() {
     target_real=$(readlink -f "$1")
     local link
 
-    #find sin depender de noglob: con `set -o noglob` el patrón *-part*
-    #no se expande y el bucle nunca encontraba los enlaces (bug corregido)
-    while IFS= read -r link; do
+    while IFS= read -r -d '' link; do
         [ -e "$link" ] || continue
         if [ "$(readlink -f "$link")" = "$target_real" ]; then
             echo "$link"
             return 0
         fi
-    done < <(find /dev/disk/by-id -maxdepth 1 -name '*-part*' 2>/dev/null)
+    done < <(find /dev/disk/by-id -maxdepth 1 -type l ! -name '*-part*' -print0 2>/dev/null)
 
     # Fallback al dispositivo directo si no existe enlace en /dev/disk/by-id
     echo "$1"
@@ -907,8 +949,8 @@ install_shim_if_uefi() {
         }
     fi
 
-    # Actualizar debconf con el by-id real de la partición EFI actual
-    EFI_BY_ID=$(get_disk_by_id "$EFI_PARTITION")
+    # Actualizar debconf con el by-id real del disco EFI actual
+    EFI_BY_ID=$(get_disk_by_id "$EFI_DISK")
     echo "Actualizando debconf (grub-efi/install_devices) -> $EFI_BY_ID"
     update_grub_debconf "$EFI_BY_ID"
 
@@ -984,7 +1026,7 @@ solveapterrors() {
      for packagename in $very_bad_state_packages; do
         # OJO: hay `set -o noglob`, así que "paquete".* NO se expande;
         # usamos find para mover los ficheros de info realmente.
-        find /var/lib/dpkg/info -maxdepth 1 -name "${packagename}.*" -exec mv {} /tmp/ \; 2>/dev/null
+        find /var/lib/dpkg/info -maxdepth 1 -name "${packagename}.*" -exec mv -t "$WORK_DIR" -- {} + 2>/dev/null
         wait_while_locked; dpkg --purge --force-all "$packagename"
         wait_while_locked
         if ! is_cloud_kernel "$packagename" || is_running_kernel_pkg "$packagename"; then
@@ -1003,7 +1045,7 @@ solveapterrors() {
      echo -e "${GREEN}Tratando de reparar paquetes en estado ^iU.${NC}"
 
      for packagename in $inconsistent_packages; do
-        find /var/lib/dpkg/info -maxdepth 1 -name "${packagename}.*" -exec mv {} /tmp/ \; 2>/dev/null
+        find /var/lib/dpkg/info -maxdepth 1 -name "${packagename}.*" -exec mv -t "$WORK_DIR" -- {} + 2>/dev/null
         wait_while_locked; dpkg --remove --force-remove-reinstreq "$packagename"
      done
   fi
@@ -1026,26 +1068,26 @@ solveapterrors() {
      fi
   fi
 
-  wait_while_locked; apt-get check 1>/dev/null 2>/tmp/apterrors
+  wait_while_locked; apt-get check 1>/dev/null 2>"$WORK_DIR/apterrors"
 
-  if [ -s /tmp/apterrors ]; then
-     if grep -q 'Unable to acquire the dpkg frontend lock' /tmp/apterrors; then
+  if [ -s "$WORK_DIR/apterrors" ]; then
+     if grep -q 'Unable to acquire the dpkg frontend lock' "$WORK_DIR/apterrors"; then
         pgrep aptitude >/dev/null && killprocess aptitude "$AFTER_TIMEOUT"
         pgrep apt-get  >/dev/null && killprocess apt-get  "$AFTER_TIMEOUT"
         pgrep dpkg     >/dev/null && killprocess dpkg     "$AFTER_TIMEOUT"
      fi
 
-     if grep -q "Unmet dependencies." /tmp/apterrors; then
+     if grep -q "Unmet dependencies." "$WORK_DIR/apterrors"; then
         wait_while_locked; dpkg --configure -a
         wait_while_locked; apt-get -f install -y
      fi
 
-     if grep -q "dpkg was interrupted" /tmp/apterrors; then
+     if grep -q "dpkg was interrupted" "$WORK_DIR/apterrors"; then
         wait_while_locked; dpkg --configure -a
         wait_while_locked; apt-get -f install -y
      fi
 
-     if grep -qE 'Encountered a section with no Package: header|Problem with MergeList ' /tmp/apterrors; then
+     if grep -qE 'Encountered a section with no Package: header|Problem with MergeList ' "$WORK_DIR/apterrors"; then
         rm -rf /var/lib/apt/lists/* 2>/dev/null || true
         wait_while_locked; check_apt_update
         wait_while_locked; dpkg --configure -a
@@ -1221,6 +1263,7 @@ mkdir -p /var/log/pkgsync
 # Evitar múltiples ejecuciones simultáneas
 LOCKFILE="/var/lock/$(basename "$0").lock"
 SCRIPTNAME="$(basename "$0")"
+WORK_DIR=""
 
 exec 200>"$LOCKFILE"
 flock -n 200 || {
@@ -1233,11 +1276,14 @@ cleanup() {
         enable_repositories || true
         DISABLED_FAILED_REPOS=false
     fi
+    if [ -n "$WORK_DIR" ]; then
+        rm -rf -- "$WORK_DIR"
+    fi
     flock -u 200 2>/dev/null || true
-    rm -f "$LOCKFILE"
 }
 
 trap cleanup EXIT
+WORK_DIR=$(mktemp -d /tmp/pkgsync.XXXXXX)
 ############################################
 
 # Establecemos valores por defecto
@@ -1331,7 +1377,7 @@ done
 unset _f
 
 # Generar /etc/pkgsync/musthave si no existe el fichero con la lista de paquetes instalados en el sistema o está vacío
-if [ ! -r /etc/pkgsync/musthave -o ! -s /etc/pkgsync/musthave ]; then
+if [ ! -r /etc/pkgsync/musthave ] || [ ! -s /etc/pkgsync/musthave ]; then
    timeout "$TIMEOUT_FOR_MUSTHAVE_BUILD" /usr/sbin/musthave-build
 
    # Si no se ha creado un fichero musthave, mostramos un error
@@ -1384,22 +1430,22 @@ log_output_pkgsync launchpad_getkeys
 solveapterrors
 
 echo -e "${CYAN}Comprobando si existen actualizaciones de paquetes instalados...${NC}"
-:> /tmp/failedrepositories
-:> /tmp/apt_update.log
+:> "$WORK_DIR/failedrepositories"
+:> "$WORK_DIR/apt_update.log"
 wait_while_locked; check_apt_update
 
-if [ -s /tmp/failedrepositories ] || grep -qw '^W: Failed to fetch' /tmp/apt_update.log 2>/dev/null; then
+if [ -s "$WORK_DIR/failedrepositories" ] || grep -qw '^W: Failed to fetch' "$WORK_DIR/apt_update.log" 2>/dev/null; then
    if [ "$ABORT_ON_FAILED_REPOS" = "yes" ]; then
       log_output_pkgsync echo -e "${RED}\n[ERR] aptitude update error. Mirror sync in progress?${NC}"
-      if [ -s /tmp/failedrepositories ]; then
+      if [ -s "$WORK_DIR/failedrepositories" ]; then
          log_output_pkgsync echo "The following repositories fail:"
-         log_output_pkgsync cat /tmp/failedrepositories
+         log_output_pkgsync cat "$WORK_DIR/failedrepositories"
       fi
       echo -e "${RED}      Aborting${NC}"
       exit 1
    elif [ "$ABORT_ON_FAILED_REPOS" = "no" ]; then
-      disable_failed_repositories
       DISABLED_FAILED_REPOS=true
+      disable_failed_repositories
    fi
 fi
 
@@ -1428,17 +1474,17 @@ echo -e "${GREEN}Realizando pkgsync...${NC}"
 # Update the package lists if cache expired (e.g. after sinc_puppet modified sources)
 wait_while_locked; check_apt_update
 
-if [ -s /tmp/failedrepositories ]; then
+if [ -s "$WORK_DIR/failedrepositories" ]; then
    if [ "$ABORT_ON_FAILED_REPOS" = "yes" ]; then
       # Abortamos pkgsync si algún repositorio no se encuentra accesible
       log_output_pkgsync echo -e "${RED}\n[ERR] aptitude update error${NC}"
       log_output_pkgsync echo "The following repositories fail:"
-      log_output_pkgsync cat /tmp/failedrepositories
+      log_output_pkgsync cat "$WORK_DIR/failedrepositories"
       echo -e "${RED}      Aborting${NC}"
       exit 1
    elif [ "$ABORT_ON_FAILED_REPOS" = "no" ]; then
-      disable_failed_repositories
       DISABLED_FAILED_REPOS=true
+      disable_failed_repositories
    fi
 fi
 

@@ -30,8 +30,13 @@ FAIL="${RED}[✖]${RESET}"
 DIR="${CYAN}[DIR]${RESET}"
 LOG="${CYAN}[LOG]${RESET}"
 
-TMPDIR="/tmp/libc-bin-restore"
-mkdir -p "$TMPDIR"
+TMPDIR=""
+cleanup() {
+    if [ -n "$TMPDIR" ]; then
+        rm -rf -- "$TMPDIR"
+    fi
+}
+trap cleanup EXIT
 
 # ------------------------------------------------------------
 # 1️⃣ Comprobación inicial
@@ -66,10 +71,10 @@ echo -e "$INFO Buscando paquete libc-bin adecuado..."
 
 case "$DISTRO" in
     ubuntu)
-        REPO="http://archive.ubuntu.com/ubuntu"
+        REPO="https://archive.ubuntu.com/ubuntu"
         ;;
     debian)
-        REPO="http://deb.debian.org/debian"
+        REPO="https://deb.debian.org/debian"
         ;;
     *)
         echo -e "$FAIL Distribución no soportada: $DISTRO"
@@ -80,22 +85,32 @@ esac
 # Intentar obtener versión candidata con apt-cache (forzando LC_ALL=C)
 PKG_VER=$(LC_ALL=C apt-cache policy libc-bin 2>/dev/null | grep "Candidate:" | awk '{print $2}' || true)
 
-if [ -z "$PKG_VER" ]; then
+if [ -z "$PKG_VER" ] || [ "$PKG_VER" = "(none)" ]; then
     echo -e "$WARN No se pudo determinar versión de libc-bin con apt-cache, usando fallback..."
-    PKG_URL=$(
-        curl -s "${REPO}/dists/${VERSION_CODENAME:-stable}/main/binary-${ARCH}/Packages.gz" \
+    RELPATH=$(
+        curl -fsSL "${REPO}/dists/${VERSION_CODENAME:-stable}/main/binary-${ARCH}/Packages.gz" \
         | gunzip -c 2>/dev/null \
         | awk '/^Package: libc-bin/{found=1} found && /^Filename:/{print $2; exit}'
     )
+    if [ -n "$RELPATH" ]; then
+        PKG_URL="${REPO}/${RELPATH}"
+    fi
 else
+    PKG_VER=${PKG_VER#*:}
     PKG_URL="${REPO}/pool/main/g/glibc/libc-bin_${PKG_VER}_${ARCH}.deb"
 fi
 
+if [ -z "${PKG_URL:-}" ]; then
+    echo -e "$FAIL No se pudo determinar la URL de libc-bin." >&2
+    exit 1
+fi
+
+TMPDIR=$(mktemp -d /tmp/libc-bin-restore.XXXXXX)
 PKG_NAME=$(basename "$PKG_URL")
 PKG_PATH="$TMPDIR/$PKG_NAME"
 
 echo -e "$LOG Descargando $PKG_NAME ..."
-wget -q -O "$PKG_PATH" "$PKG_URL"
+curl -fsSL -o "$PKG_PATH" "$PKG_URL"
 
 # ------------------------------------------------------------
 # 4️⃣ Extraer ldconfig
@@ -130,6 +145,7 @@ apt-get -f install -y || true
 # 6️⃣ Limpieza
 # ------------------------------------------------------------
 echo -e "$INFO Limpiando archivos temporales..."
-rm -rf "$TMPDIR"
+rm -rf -- "$TMPDIR"
+TMPDIR=""
 
 echo -e "$OK Proceso completado. ldconfig debería estar operativo."

@@ -5,9 +5,5 @@
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
 if [ -x /usr/sbin/pkgsync ]; then
-   if [ -x /bin/systemd-inhibit ]; then
-      /bin/systemd-inhibit --what="idle:sleep:shutdown:handle-power-key:handle-suspend-key:handle-hibernate-key:handle-lid-switch" --why="Doing pkgsync" bash /usr/sbin/pkgsync
-   else
-      bash /usr/sbin/pkgsync
-   fi
+   bash /usr/sbin/pkgsync
 fi

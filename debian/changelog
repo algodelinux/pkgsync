@@ -1,3 +1,19 @@
+pkgsync (3.28) ubuntu; urgency=medium
+
+  * scripts: preserve paths with spaces, use exact package matching and
+    replace shared temporary files with private directories
+  * pkgsync/softwareupdate: use atomic persistent locking and restore only
+    repositories disabled by the current run
+  * keys/repositories: parse GPG fingerprints and URL ports robustly
+  * kernels/EFI: validate arguments, parse GRUB blocks correctly and use
+    the parent disk by-id
+  * restore-ldconfig/download: validate inputs, use HTTPS and avoid unsafe
+    deletion of existing directories
+  * appindicator: detect exact processes and use GTK-safe one-shot notifications
+  * tests: add shell and Python regression coverage and check maintainer scripts
+
+ -- Esteban M. Navas Martín <algodelinux@gmail.com>  Sun, 27 Dec 2026 23:01:54 +0000
+
 pkgsync (3.27) ubuntu; urgency=medium
 
   * launchpad-getkeys: preserve protected keys and verify migrations before

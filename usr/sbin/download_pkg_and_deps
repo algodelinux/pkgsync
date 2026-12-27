@@ -14,7 +14,7 @@ if [ "$EUID" -ne 0 ]; then
 fi
 
 # Parámetros
-if [ $# -eq 0 ]; then
+if [ $# -lt 1 ] || [ $# -gt 2 ]; then
     echo "Debe especificar el paquete a descargar"
     echo "Sintaxis: $0 paquete [nivel_dependencia]"
     exit 1
@@ -22,7 +22,21 @@ fi
 
 paquete_principal="$1"
 nivel="${2:-1}"   # Nivel de dependencias por defecto: 1
-INFO_DIR="/var/lib/dpkg/info"
+
+if [[ ! "$paquete_principal" =~ ^[a-z0-9][a-z0-9+.-]+(:[a-z0-9-]+)?$ ]]; then
+    echo "Nombre de paquete no válido: $paquete_principal" >&2
+    exit 1
+fi
+
+if [[ ! "$nivel" =~ ^[1-9][0-9]*$ ]]; then
+    echo "El nivel de dependencias debe ser un entero positivo." >&2
+    exit 1
+fi
+
+if [ -e "$paquete_principal" ] || [ -L "$paquete_principal" ]; then
+    echo "La ruta de salida $paquete_principal ya existe; no se sobrescribirá." >&2
+    exit 1
+fi
 
 # Actualizar lista de paquetes
 apt-get update -qq
@@ -34,9 +48,8 @@ if ! apt-cache show "$paquete_principal" > /dev/null 2>&1; then
 fi
 
 # Preparar directorio
-[ -d "$paquete_principal" ] && rm -rf "$paquete_principal"
-mkdir -p "$paquete_principal"
-cd "$paquete_principal" || exit
+mkdir -- "$paquete_principal"
+cd -- "$paquete_principal" || exit
 
 # Función para obtener dependencias de un paquete (primer nivel)
 get_depends() {
@@ -47,25 +60,28 @@ get_depends() {
 }
 
 # Array con paquetes a descargar
+descargados=("$paquete_principal")
 paquetes_a_descargar=("$paquete_principal")
-descargados=()
+declare -A vistos=(["$paquete_principal"]=1)
 
 for ((i=0; i<nivel; i++)); do
     nuevas_dependencias=()
     for pkg in "${paquetes_a_descargar[@]}"; do
-        # Evitar descargar paquetes repetidos
-        if [[ ! " ${descargados[*]} " =~ " ${pkg} " ]]; then
-            nuevas_dependencias+=( $(get_depends "$pkg") )
-            descargados+=("$pkg")
-        fi
+        while IFS= read -r dependencia; do
+            [ -n "$dependencia" ] || continue
+            if [ -z "${vistos[$dependencia]+x}" ]; then
+                vistos["$dependencia"]=1
+                descargados+=("$dependencia")
+                nuevas_dependencias+=("$dependencia")
+            fi
+        done < <(get_depends "$pkg")
     done
     paquetes_a_descargar=("${nuevas_dependencias[@]}")
 done
 
 # Descargar todos los paquetes encontrados
-all_packages=("${descargados[@]}" "${paquetes_a_descargar[@]}")
-if [ ${#all_packages[@]} -gt 0 ]; then
-    echo "${all_packages[@]}" | xargs -r -n1 apt-get download
-fi
+for pkg in "${descargados[@]}"; do
+    apt-get download "$pkg"
+done
 
 echo "Descarga completada en $(pwd)"

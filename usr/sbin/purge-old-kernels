@@ -56,7 +56,7 @@ print_help () {
    echo "  -n,  --no-rm-modules              don't remove non installed kernels directories in /lib/modules"
    echo "  -q,  --quiet                      pass -q option to apt-get"
    echo "  -y,  --yes                        pass -y option to apt-get"
-   echo "  -o,  --option                     pass extra options to apt-get"
+   echo "  -o,  --option OPT                 pass extra options to apt-get"
    echo "       --dry-run                    show what would be purged without doing it"
    echo
 }
@@ -64,17 +64,19 @@ print_help () {
 # Run apt-get (or only show it in dry-run mode)
 run_apt() {
    if [ "$DRY_RUN" = true ]; then
-      echo -e "${YELLOW}[DRY-RUN] apt-get $APT_OPTS $*${NC}"
+      local rendered
+      printf -v rendered '%q ' "${APT_OPTS[@]}" "$@"
+      echo -e "${YELLOW}[DRY-RUN] apt-get ${rendered}${NC}"
    else
-      # shellcheck disable=SC2086
-      apt-get $APT_OPTS "$@"
+      apt-get "${APT_OPTS[@]}" "$@"
    fi
 }
 
 parse_options() {
-   TEMP=$(getopt -o hvsk:qyno: --long help,version,show-installed-kernels,keep:,quiet,yes,no-rm-modules,option,dry-run -n 'purge-old-kernels' -- "$@")
-
-   if [ $? != 0 ] ; then echo "Terminating..." >&2 ; exit 1 ; fi
+   if ! TEMP=$(getopt -o hvsk:qyno: --long help,version,show-installed-kernels,keep:,quiet,yes,no-rm-modules,option:,dry-run -n 'purge-old-kernels' -- "$@"); then
+      echo "Terminating..." >&2
+      exit 1
+   fi
 
    eval set -- "$TEMP"
 
@@ -101,15 +103,15 @@ parse_options() {
                  shift 2
                  ;;
        -q | --quiet )
-                 APT_OPTS="$APT_OPTS -q"
+                 APT_OPTS+=(-q)
                  shift 1
                  ;;
        -y | --yes )
-                 APT_OPTS="$APT_OPTS -y"
+                 APT_OPTS+=(-y)
                  shift 1
                  ;;
        -o | --option )
-                 APT_OPTS="$APT_OPTS -o $2"
+                 APT_OPTS+=(-o "$2")
                  shift 2
                  ;;
        --dry-run )
@@ -196,7 +198,7 @@ clean_old_kernel_modules() {
 # NOTE: Default is to keep 2 kernels in total (running one included),
 #       user overrides with --keep N
 KEEP=2
-APT_OPTS=
+APT_OPTS=()
 NO_RM_MODULES=false
 DRY_RUN=false
 SHOW_INSTALLED=false
@@ -287,7 +289,8 @@ METAS=$(echo "$METAS" | sed '/^$/d' | sort -u)
 sim_meta_extras() {
    # $1 = simulated apt-get output, $2 = packages being removed
    echo "$1" | tr -s ' \t' '\n\n' | sed 's/\*$//' |
-      grep -xF -f <(echo "$METAS") | grep -vxF -f <(echo "$2") | sort -u || true
+      grep -xF -f <(echo "$METAS") |
+      grep -vxF -f <(printf '%s\n' "$2" | tr -s '[:space:]' '\n' | sed '/^$/d') | sort -u || true
 }
 
 series_purged=""
@@ -351,8 +354,8 @@ RC_PKGS=$(dpkg-query -W -f='${binary:Package}\t${db:Status-Abbrev}\n' 2>/dev/nul
 
 # Purge rc (config files of uninstalled kernels)
 if [ -n "$RC_PKGS" ]; then
-   # shellcheck disable=SC2086
-   run_apt purge $(echo $RC_PKGS)
+   mapfile -t rc_packages <<< "$RC_PKGS"
+   run_apt purge "${rc_packages[@]}"
 fi
 
 if [ -z "$PURGE" ]; then
@@ -364,12 +367,13 @@ fi
 
 # Deduplicate the purge list
 PURGE=$(echo $PURGE | tr ' ' '\n' | sed '/^$/d' | sort -u | tr '\n' ' ')
+read -r -a purge_packages <<< "$PURGE"
 
 # Final safety net: simulate the WHOLE combined purge; even if every
 # candidate passed its individual check, combinations can still cascade.
 # If any metapackage would be dragged, abort without purging anything.
 if [ "$DRY_RUN" != true ] && [ -n "$METAS" ]; then
-   sim_extra=$(sim_meta_extras "$(apt-get -s remove --purge $PURGE 2>/dev/null || true)" "$PURGE")
+   sim_extra=$(sim_meta_extras "$(apt-get -s remove --purge "${purge_packages[@]}" 2>/dev/null || true)" "$PURGE")
    if [ -n "$sim_extra" ]; then
       echo -e "${RED}ABORTING: the purge would also remove metapackages: $(echo "$sim_extra" | tr '\n' ' ')${NC}" >&2
       echo -e "${RED}Nothing has been purged. Review the --keep value or upgrade the metapackages first.${NC}" >&2
@@ -378,8 +382,7 @@ if [ "$DRY_RUN" != true ] && [ -n "$METAS" ]; then
 fi
 
 # Purge old installed kernels
-# shellcheck disable=SC2086
-run_apt remove --purge $(echo $PURGE)
+run_apt remove --purge "${purge_packages[@]}"
 
 # Clean module directories that no longer belong to any installed kernel
 MODULES_KEEP_LIST="$ALL_VERSIONS

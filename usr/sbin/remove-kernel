@@ -214,7 +214,8 @@ METAS=$(echo "$METAS" | sed '/^$/d' | sort -u)
 if [ -n "$METAS" ]; then
     sim_extra=$(apt-get -s remove --purge $purge_list 2>/dev/null |
         tr -s ' \t' '\n\n' | sed 's/\*$//' |
-        grep -xF -f <(echo "$METAS") | grep -vxF -f <(echo "$purge_list") | sort -u || true)
+        grep -xF -f <(echo "$METAS") |
+        grep -vxF -f <(printf '%s\n' "$purge_list" | tr -s '[:space:]' '\n' | sed '/^$/d') | sort -u || true)
     if [ -n "$sim_extra" ]; then
         echo -e "${RED}ABORTANDO: la purga arrastraría metapaquetes: $(echo "$sim_extra" | tr '\n' ' ')${NC}"
         echo -e "${RED}No se ha purgado nada. Deseleccione el kernel que anclan esos metapaquetes o actualícelos primero.${NC}"
@@ -233,7 +234,7 @@ if [ "$apt_rc" -eq 0 ]; then
     for opt in "${selected[@]}"; do
         module_dir="/lib/modules/${opt%-signed}"
         if [ -d "$module_dir" ]; then
-            rm -rf "$module_dir"
+            rm -rf -- "$module_dir"
             echo -e "${GREEN}El directorio de módulos $module_dir ha sido eliminado.${NC}"
         else
             echo -e "${YELLOW}No se encontró el directorio de módulos $module_dir (nada que borrar).${NC}"

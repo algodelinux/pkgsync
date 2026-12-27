@@ -128,12 +128,12 @@ if [ "$DRY_RUN" = true ]; then
 else
     # Tras el purge, los ficheros del paquete desaparecen solos; quedan
     # solo los creados a mano u otros paquetes. Se comentan con backup.
-    for f in $(grep -rls 'blacklist.*nouveau' /etc/modprobe.d/ 2>/dev/null); do
-        cp -n "$f" "$f.pre-nouveau"
+    while IFS= read -r -d '' f; do
+        cp -n -- "$f" "$f.pre-nouveau"
         sed -i 's@^\([[:blank:]]*\)blacklist[[:blank:]]\+nouveau[[:blank:]]*$@\1#blacklist nouveau # reactivado por migra-nouveau@' "$f"
         sed -i 's@^\([[:blank:]]*\)options[[:blank:]]\+nouveau[[:blank:]].*$@#\0 # comentado por migra-nouveau@' "$f"
         log "${YELLOW}Comentado el bloqueo de nouveau en $f (copia .pre-nouveau)${NC}"
-    done
+    done < <(grep -rlsZ 'blacklist.*nouveau' /etc/modprobe.d/ 2>/dev/null)
 fi
 
 # ------------------------------------------------------------ 3. dpkg

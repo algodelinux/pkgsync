@@ -12,6 +12,11 @@ RED='\033[0;31m'
 GREEN='\033[0;32m'
 NC='\033[0m'
 
+if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [[ ! "$1" =~ ^[1-9][0-9]*$ ]]; }; then
+    echo -e "${RED}Uso: $0 [número-positivo-de-kernels]${NC}" >&2
+    exit 1
+fi
+
 KERNEL_VERSION=$(uname -r | cut -d'.' -f1,2)
 
 echo -e "Last available kernels on repositories:${GREEN}"

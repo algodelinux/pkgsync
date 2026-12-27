@@ -26,8 +26,8 @@ if (( EUID != 0 )); then
    exit 1
 fi
 
-if [[ -z "${1:-}" ]] || ! [[ "$1" =~ ^[0-9]+$ ]]; then
-    echo -e "${RED}Error: Debe especificar un número entero válido de kernels a mantener.${NC}"
+if [ "$#" -ne 1 ] || [[ ! "${1:-}" =~ ^[1-9][0-9]*$ ]]; then
+    echo -e "${RED}Error: Debe especificar un número entero positivo de kernels a mantener.${NC}"
     echo -e "${GREEN}Sintaxis: $0 <numero-de-kernels>${NC}"
     exit 1
 fi
