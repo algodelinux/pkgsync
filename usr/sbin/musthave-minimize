@@ -17,12 +17,16 @@ fi
 
 get-package-dependencies () {
    if [ -n "$1" ]; then
-      LC_ALL=C apt-cache depends --no-recommends --no-suggests --no-conflicts --no-breaks --no-replaces --no-enhances --no-pre-depends $1 2>/dev/null |  sed 's/^ *//; s/^|Depends: //; s/^Depends: //; /<.*>/d;' | sort -u
+      LC_ALL=C apt-cache depends --no-recommends --no-suggests --no-conflicts --no-breaks --no-replaces --no-enhances --no-pre-depends "$1" 2>/dev/null |  sed 's/^ *//; s/^|Depends: //; s/^Depends: //; /<.*>/d;' | sort -u
    fi
 }
 
-[ -f /etc/pkgsync/musthave ] && cp /etc/pkgsync/musthave /etc/pkgsync/musthave.$(date +"%Y%m%d")
-[ -f /var/log/pkgsync/musthave-minimize.log ] && cp /var/log/pkgsync/musthave-minimize.log /var/log/pkgsync/musthave-minimize.log.$(date +"%Y%m%d")
+WORK_DIR=$(mktemp -d /tmp/musthave-minimize.XXXXXX) || exit 1
+trap 'rm -rf -- "$WORK_DIR"' EXIT
+FECHA=$(date +"%Y%m%d")
+mkdir -p /var/log/pkgsync
+[ -f /etc/pkgsync/musthave ] && cp /etc/pkgsync/musthave "/etc/pkgsync/musthave.$FECHA"
+[ -f /var/log/pkgsync/musthave-minimize.log ] && cp /var/log/pkgsync/musthave-minimize.log "/var/log/pkgsync/musthave-minimize.log.$FECHA"
 
 echo "Minimizando el fichero /etc/pkgsync/musthave.ies"
 
@@ -30,23 +34,22 @@ echo "Minimizando el fichero /etc/pkgsync/musthave.ies"
 
 echo "Minimizando el fichero /etc/pkgsync/musthave"
 
-for file in $(find /etc/pkgsync/ -path "*musthave.d/*"); do
-    for line in $(sed '/^[[:blank:]]*#/d;s/#.*//;' $file); do
-        package=$(echo $line | cut -f1 -d" ")
+while IFS= read -r -d '' file; do
+    while IFS= read -r line; do
+        IFS=$' \t' read -r package _ <<< "$line"
+        [ -n "$package" ] || continue
+        package_escaped=$(printf '%s\n' "$package" | sed 's/[][\\.*^$(){}?+|\/]/\\&/g')
 
-        grep -F "$package" /etc/pkgsync/musthave
-
-        if [ $? -eq 0 ]; then
+        if grep -E "^[[:blank:]]*${package_escaped}([[:blank:]]*($|#))" /etc/pkgsync/musthave; then
            echo "Borrando paquete $package del fichero /etc/pkgsync/musthave" | tee -a /var/log/pkgsync/musthave-minimize.log
-           package_escaped=$(printf '%s\n' "$package" | sed 's/[][\\.*^$(){}?+|\/]/\\&/g')
-           sed -i "/${package_escaped}/d" /etc/pkgsync/musthave
-           get-package-dependencies $package > /tmp/dependencies
+           sed -i -E "/^[[:blank:]]*${package_escaped}([[:blank:]]*($|#)).*$/d" /etc/pkgsync/musthave
+           get-package-dependencies "$package" > "$WORK_DIR/dependencies"
            echo "Borrando dependencias del paquete $package del fichero /etc/pkgsync/musthave" | tee -a /var/log/pkgsync/musthave-minimize.log
-           cat /tmp/dependencies
-           comm -23 /etc/pkgsync/musthave /tmp/dependencies > /tmp/musthave
-           mv /tmp/musthave /etc/pkgsync/musthave
+           cat "$WORK_DIR/dependencies"
+           comm -23 /etc/pkgsync/musthave "$WORK_DIR/dependencies" > "$WORK_DIR/musthave"
+           mv -f -- "$WORK_DIR/musthave" /etc/pkgsync/musthave
         fi
-    done
-done
+    done < <(sed '/^[[:blank:]]*#/d;s/#.*//;' "$file")
+done < <(find /etc/pkgsync/ -type f -path "*musthave.d/*" -print0)
 
 echo "Proceso concluido."

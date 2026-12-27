@@ -55,42 +55,49 @@ print_help() {
 }
 
 killprocess() {
-
-   updatehour=$(ps aux|grep $1 | grep -v grep | head -1 | awk '{print $9}')
-   if [ -n "$updatehour" ]; then
-      timestampupdate=$(date -d "$updatehour" +'%s')
-      timestampnow=$(date +'%s')
-      diference=$(($timestampnow - $timestampupdate))
-      minutesfromupdate=$(($diference / 60))
-
-      if [[ $minutesfromupdate -gt $2 ]]; then
-         # Matamos proceso
-         pkill -9 $1 2>/dev/null
-      fi
+   local pid etime
+   pid=$(pgrep -o -x -- "$1" 2>/dev/null) || return 0
+   [ -n "$pid" ] || return 0
+   etime=$(ps -o etimes= -p "$pid" 2>/dev/null) || return 0
+   etime=${etime//[[:space:]]/}
+   if [[ "$etime" =~ ^[0-9]+$ ]] && [ "$etime" -gt "$2" ]; then
+      pkill -9 -x -- "$1" 2>/dev/null
    fi
 }
 
 disable_failed_repositories () {
+  local repository failedfilerepository
   # Deshabilitamos los repositorios que fallan de /etc/apt/sources.list.d
-  if [ -s /tmp/failedrepositories ]; then
+  touch "$WORK_DIR/disabled-repositories"
+  if [ -s "$WORK_DIR/failedrepositories" ]; then
      while IFS= read -r repository; do
        [ -z "$repository" ] && continue
-       while IFS= read -r failedfilerepository; do
-         [ -f "$failedfilerepository" ] && mv -f "$failedfilerepository" "${failedfilerepository}.disabled"
-       done < <(find /etc/apt/sources.list.d/ -iname "*.list" -exec grep -H -F "$repository" {} \; | cut -f1 -d":" | sort -u)
-     done < /tmp/failedrepositories
+       while IFS= read -r -d '' failedfilerepository; do
+         if [ -f "$failedfilerepository" ] && grep -qF -- "$repository" "$failedfilerepository"; then
+           if ! mv -f -- "$failedfilerepository" "${failedfilerepository}.disabled"; then
+             return 1
+           fi
+           printf '%s\0' "${failedfilerepository}.disabled" >> "$WORK_DIR/disabled-repositories"
+         fi
+       done < <(find /etc/apt/sources.list.d/ -maxdepth 1 -type f -iname "*.list" -print0)
+     done < "$WORK_DIR/failedrepositories"
   fi
 }
 
 enable_repositories () {
-  # Habilitamos los repositorios deshabilitados en /etc/apt/sources.list.d
-  while IFS= read -r file; do
-    [ -f "$file" ] && mv -f "$file" "${file%.disabled}"
-  done < <(find /etc/apt/sources.list.d/ -iname "*.disabled" 2>/dev/null)
+  local file
+  if [ -f "$WORK_DIR/disabled-repositories" ]; then
+    while IFS= read -r -d '' file; do
+      if [ -f "$file" ]; then
+        mv -f -- "$file" "${file%.disabled}" || return 1
+      fi
+    done < "$WORK_DIR/disabled-repositories"
+    :> "$WORK_DIR/disabled-repositories"
+  fi
 }
 
 wait_while_locked () {
-   [ -x /usr/sbin/wait_for_apt_or_dpkg ] && timeout $TIMEOUT_FOR_DPKG_OR_APT /usr/sbin/wait_for_apt_or_dpkg
+   [ -x /usr/sbin/wait_for_apt_or_dpkg ] && timeout "$TIMEOUT_FOR_DPKG_OR_APT" /usr/sbin/wait_for_apt_or_dpkg
 }
 
 check_apt_update() {
@@ -118,15 +125,23 @@ check_apt_update() {
     elif [ -f "$SRC_CACHE" ]; then
         LATEST_CACHE="$SRC_CACHE"
     else
-        echo -e "${GREEN}No se encontraron archivos de caché de apt. Ejecutando 'apt update'...${NC}"
-        sudo apt update
-        return
+        :> "$WORK_DIR/failedrepositories"
+        echo -e "${GREEN}No se encontraron archivos de caché de apt. Ejecutando 'apt-get update'...${NC}"
+        LC_ALL=C apt-get update 2>&1 | tee "$WORK_DIR/apt_update.log" | grep '^Err:' | grep -Eo 'https?://[^[:space:]]+' | sort -u > "$WORK_DIR/failedrepositories" || true
+        return 0
     fi
 
     # Calcular antigüedad
-    local LAST_UPDATE=$(stat -c %Y "$LATEST_CACHE")
-    local CURRENT_TIME=$(date +%s)
-    local AGE=$((CURRENT_TIME - LAST_UPDATE))
+    local LAST_UPDATE CURRENT_TIME AGE
+    if ! LAST_UPDATE=$(stat -c %Y "$LATEST_CACHE"); then
+        echo -e "${RED}No se pudo leer la fecha de $LATEST_CACHE.${NC}" >&2
+        return 1
+    fi
+    if ! CURRENT_TIME=$(date +%s); then
+        echo -e "${RED}No se pudo obtener la hora actual.${NC}" >&2
+        return 1
+    fi
+    AGE=$((CURRENT_TIME - LAST_UPDATE))
 
     # Convertir AGE en días, horas, minutos
     local DAYS=$((AGE / 86400))
@@ -137,7 +152,8 @@ check_apt_update() {
     # Decidir si ejecutar apt update
     if [ "$AGE" -gt "$THRESHOLD_FOR_APT_UPDATE" ]; then
         echo -e "${GREEN}Han pasado ${AGE_HUMAN} desde la última actualización. Ejecutando 'apt update'...${NC}"
-        sudo apt update 2>&1 | grep '^Err:' | grep -Eo "(http|https)://[a-zA-Z0-9./?=_%-]*" > /tmp/failedrepositories
+        :> "$WORK_DIR/failedrepositories"
+        LC_ALL=C apt-get update 2>&1 | tee "$WORK_DIR/apt_update.log" | grep '^Err:' | grep -Eo 'https?://[^[:space:]]+' | sort -u > "$WORK_DIR/failedrepositories" || true
     else
         echo -e "${GREEN}No es necesario ejecutar 'apt update'. Última ejecución hace ${AGE_HUMAN}.${NC}"
     fi
@@ -146,30 +162,18 @@ check_apt_update() {
 unlock_dpkg() {
     local TIME_MINUTES="${1:-5}"
     local LOG_FILE="/var/log/solve-apt-errors.log"
+    local PID ETIMES COMM ARGS minutes ACTION_DESC
 
     # For testing purposes only
     # echo -e "${CYAN}Buscando procesos dpkg/apt bloqueados o configurando paquetes desde más de $TIME_MINUTES minutos...${NC}" | tee -a "$LOG_FILE"
 
-    ps -eo pid,etime,comm,args --sort=etime | while read -r PID ETIME COMM ARGS; do
+    while read -r PID ETIMES COMM ARGS; do
         # Solo dpkg, apt, apt-get y unattended-upgrade
         if [[ "$COMM" != "dpkg" && "$COMM" != "apt" && "$COMM" != "apt-get" && "$COMM" != "unattended-upgrade" ]]; then
             continue
         fi
 
-        # Convertir ETIME a minutos aproximados
-        minutes=0
-        if [[ $ETIME =~ - ]]; then
-            # D-HH:MM o D-HH:MM:SS
-            IFS=- read -r DAYS TIME_PART <<< "$ETIME"
-            IFS=: read -r H M S <<< "$TIME_PART:0:0"
-            minutes=$((DAYS*24*60 + H*60 + M))
-        else
-            # HH:MM:SS o MM:SS
-            IFS=: read -r H M S <<< "$ETIME:0:0"
-            H=${H:-0}
-            M=${M:-0}
-            minutes=$((H*60 + M))
-        fi
+        minutes=$((10#$ETIMES / 60))
 
         if [ "$minutes" -ge "$TIME_MINUTES" ]; then
             # Identificar si está configurando un paquete
@@ -178,15 +182,14 @@ unlock_dpkg() {
 
             echo -e "${RED}Proceso $PID ($COMM) $ACTION_DESC lleva $minutes minutos. Terminando...${NC}" | tee -a "$LOG_FILE"
 
-            kill -TERM "$PID" 2>/dev/null
+            kill -TERM "$PID" 2>/dev/null || true
             sleep 2
-            if ps -p "$PID" > /dev/null; then
+            if ps -p "$PID" > /dev/null 2>&1; then
                 echo -e "${RED}Proceso $PID no terminó, forzando KILL...${NC}" | tee -a "$LOG_FILE"
-                kill -KILL "$PID" 2>/dev/null
+                kill -KILL "$PID" 2>/dev/null || true
             fi
         fi
-    done
-
+    done < <(ps -eo pid,etimes,comm,args --sort=etimes)
 }
 
 reinstall_broken_dpkg() {
@@ -223,14 +226,14 @@ restore_ldconfig() {
     DIR="${CYAN}[DIR]${NC}"
     LOG="${CYAN}[LOG]${NC}"
 
-    TMPDIR="/tmp/libc-bin-restore"
-    mkdir -p "$TMPDIR"
+    TMPDIR="$WORK_DIR/libc-bin-restore"
 
     # Comprobación inicial
     if command -v ldconfig >/dev/null 2>&1; then
         return 0
     fi
 
+    mkdir -p "$TMPDIR"
     echo -e "$WARN ldconfig no encontrado. Procediendo a restaurarlo..."
 
     # Detectar distribución y versión
@@ -251,10 +254,10 @@ restore_ldconfig() {
 
     case "$DISTRO" in
         ubuntu)
-            REPO="http://archive.ubuntu.com/ubuntu"
+            REPO="https://archive.ubuntu.com/ubuntu"
             ;;
         debian)
-            REPO="http://deb.debian.org/debian"
+            REPO="https://deb.debian.org/debian"
             ;;
         *)
             echo -e "$FAIL Distribución no soportada: $DISTRO"
@@ -264,17 +267,13 @@ restore_ldconfig() {
 
     PKG_VER=$(LC_ALL=C apt-cache policy libc-bin 2>/dev/null | grep "Candidate:" | awk '{print $2}' || true)
 
-    if [ -z "$PKG_VER" ]; then
-        if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
-            echo -e "$FAIL No hay candidato de libc-bin y no está disponible curl ni wget; no se puede usar el fallback de descarga."
-            return 1
-        fi
+    if [ -z "$PKG_VER" ] || [ "$PKG_VER" = "(none)" ]; then
         echo -e "$WARN No se pudo determinar versión de libc-bin con apt-cache, usando fallback..."
         if [ -z "${VERSION_CODENAME:-}" ]; then
             echo -e "$WARN VERSION_CODENAME no definido; se usará 'stable', que puede no existir en los repositorios de Debian."
         fi
         RELPATH=$(
-            curl -s "${REPO}/dists/${VERSION_CODENAME:-stable}/main/binary-${ARCH}/Packages.gz" \
+            curl -fsSL "${REPO}/dists/${VERSION_CODENAME:-stable}/main/binary-${ARCH}/Packages.gz" \
             | gunzip -c 2>/dev/null \
             | awk '/^Package: libc-bin/{found=1} found && /^Filename:/{print $2; exit}'
         )
@@ -295,10 +294,9 @@ restore_ldconfig() {
     PKG_PATH="$TMPDIR/$PKG_NAME"
 
     echo -e "$LOG Descargando $PKG_NAME ..."
-    if command -v curl >/dev/null 2>&1; then
-        curl -fsSL -o "$PKG_PATH" "$PKG_URL" || { echo -e "$FAIL No se pudo descargar $PKG_NAME."; return 1; }
-    else
-        wget -q -O "$PKG_PATH" "$PKG_URL" || { echo -e "$FAIL No se pudo descargar $PKG_NAME."; return 1; }
+    if ! curl -fsSL -o "$PKG_PATH" "$PKG_URL"; then
+        echo -e "$FAIL No se pudo descargar $PKG_NAME."
+        return 1
     fi
 
     # Extraer ldconfig
@@ -328,12 +326,12 @@ restore_ldconfig() {
 
     # Limpieza
     echo -e "$INFO Limpiando archivos temporales..."
-    rm -rf "$TMPDIR"
+    rm -rf -- "$TMPDIR"
 
     echo -e "$OK Proceso completado. ldconfig debería estar operativo."
 }
 
-install_shim_if_uefi() {
+install_shim_if_uefi() (
     # Comprobar si el sistema usa UEFI
     if [ ! -d /sys/firmware/efi ]; then
         return 0
@@ -375,7 +373,8 @@ install_shim_if_uefi() {
     echo "'shim-signed' no está instalado. Preparando instalación manual con dependencias..."
 
     # Preparar directorio temporal
-    TMPDIR=$(mktemp -d)
+    TMPDIR="$WORK_DIR/shim-repair"
+    mkdir -p "$TMPDIR"
     cd "$TMPDIR" || return 1
 
     # Actualizar lista de paquetes
@@ -389,14 +388,14 @@ install_shim_if_uefi() {
     for pkg in $PACKAGES; do
         if ! apt-get download "$pkg" >/dev/null 2>&1; then
             echo "✖ Error descargando $pkg"
-            rm -rf "$TMPDIR"
+            rm -rf -- "$TMPDIR"
             return 1
         fi
     done
 
     # Crear tmpfs temporal para evitar error 32 en post-install de GRUB
     mkdir -p /var/lib/grub/esp
-    mount -t tmpfs tmpfs /var/lib/grub/esp || { echo "⚠ No se pudo montar tmpfs en /var/lib/grub/esp"; rm -rf "$TMPDIR"; return 1; }
+    mount -t tmpfs tmpfs /var/lib/grub/esp || { echo "⚠ No se pudo montar tmpfs en /var/lib/grub/esp"; rm -rf -- "$TMPDIR"; return 1; }
     ESP_TMPFS=1
 
     echo "Ejecutando grub-install en modo no interactivo..."
@@ -419,14 +418,14 @@ install_shim_if_uefi() {
     else
         echo "✖ Falló la instalación de 'shim-signed'."
         umount /var/lib/grub/esp
-        rm -rf "$TMPDIR"
+        rm -rf -- "$TMPDIR"
         return 1
     fi
 
     # Limpiar temporales
-    rm -rf "$TMPDIR"
+    rm -rf -- "$TMPDIR"
     [ "$ESP_TMPFS" -eq 1 ] && umount /var/lib/grub/esp && echo "⚠ Desmontado tmpfs temporal en /var/lib/grub/esp"
-}
+)
 
 solveapterrors() {
   set +e
@@ -453,7 +452,7 @@ solveapterrors() {
   if [ "$stopped_processes" ]; then kill -9 $stopped_processes; fi
 
   # Buscamos procesos dpkg/apt detenidos más de 5 minutos
-  unlock_dpkg
+  unlock_dpkg 5
 
   # Restauramos ldconfig si no se encuentra
   restore_ldconfig
@@ -474,7 +473,7 @@ solveapterrors() {
      echo -e "${GREEN}Tratando de reparar paquetes en muy mal estado.${NC}"
 
      for packagename in $very_bad_state_packages; do
-         mv /var/lib/dpkg/info/$packagename.* /tmp/ 2>/dev/null || true
+         find /var/lib/dpkg/info -maxdepth 1 -name "${packagename}.*" -exec mv -t "$WORK_DIR" -- {} + 2>/dev/null || true
          wait_while_locked; dpkg --purge --force-all $packagename
          wait_while_locked; apt-get -y install -o Dpkg::Options::="--force-confold" $packagename
          if [ $? -ne 0 ]; then
@@ -489,7 +488,7 @@ solveapterrors() {
      echo -e "${GREEN}Tratando de reparar paquetes en estado ^iU.${NC}"
 
      for packagename in $inconsistent_packages; do
-         mv /var/lib/dpkg/info/$packagename.* /tmp/ 2>/dev/null || true
+         find /var/lib/dpkg/info -maxdepth 1 -name "${packagename}.*" -exec mv -t "$WORK_DIR" -- {} + 2>/dev/null || true
          wait_while_locked; dpkg --remove --force-remove-reinstreq $packagename
      done
   fi
@@ -508,22 +507,22 @@ solveapterrors() {
      fi
   fi
 
-  wait_while_locked; apt-get check 1>/dev/null 2>/tmp/apterrors
+  wait_while_locked; apt-get check 1>/dev/null 2>"$WORK_DIR/apterrors"
 
-  if [ -s /tmp/apterrors ]; then
-     if [ -n "$(grep 'Unable to acquire the dpkg frontend lock' /tmp/apterrors)" ]; then
+  if [ -s "$WORK_DIR/apterrors" ]; then
+     if [ -n "$(grep 'Unable to acquire the dpkg frontend lock' "$WORK_DIR/apterrors")" ]; then
         if [ $(pgrep -c aptitude) -gt 0 ]; then killprocess aptitude $AFTER_TIMEOUT; fi
         if [ $(pgrep -c apt-get) -gt 0 ]; then killprocess apt-get $AFTER_TIMEOUT; fi
         if [ $(pgrep -c dpkg) -gt 0 ]; then killprocess dpkg $AFTER_TIMEOUT; fi
      fi
 
-     if grep -q "Unmet dependencies." /tmp/apterrors 2>/dev/null; then
+     if grep -q "Unmet dependencies." "$WORK_DIR/apterrors" 2>/dev/null; then
         wait_while_locked; apt-get -yf install; wait_while_locked; dpkg --configure -a
      fi
-     if grep -q "dpkg was interrupted, you must manually run 'dpkg --configure -a' to correct the problem." /tmp/apterrors 2>/dev/null; then
+     if grep -q "dpkg was interrupted, you must manually run 'dpkg --configure -a' to correct the problem." "$WORK_DIR/apterrors" 2>/dev/null; then
         wait_while_locked; dpkg --configure -a; apt-get -yf install
      fi
-     if grep -qE 'Encountered a section with no Package: header|Problem with MergeList ' /tmp/apterrors 2>/dev/null; then
+     if grep -qE 'Encountered a section with no Package: header|Problem with MergeList ' "$WORK_DIR/apterrors" 2>/dev/null; then
         rm -r /var/lib/apt/lists/*; wait_while_locked; check_apt_update; wait_while_locked; dpkg --configure -a; wait_while_locked; apt-get -yf install
      fi
   fi
@@ -576,13 +575,26 @@ do
 done
 shift $((OPTIND-1))
 
-lockfile="/tmp/softwareupdate.lock"
-if [ -f "$lockfile" ]; then
+lockfile="/var/lock/$(basename "$0").lock"
+WORK_DIR=""
+DISABLED_FAILED_REPOS=false
+exec 200>"$lockfile"
+if ! flock -n 200; then
    echo -e "${RED}Ya hay una instancia de softwareupdate en ejecución (lock $lockfile). Saliendo.${NC}"
-   exit 1
+   exit 2
 fi
-trap "rm -f $lockfile" EXIT
-touch $lockfile
+
+cleanup() {
+   if [ "$DISABLED_FAILED_REPOS" = true ]; then
+      enable_repositories || true
+   fi
+   if [ -n "$WORK_DIR" ]; then
+      rm -rf -- "$WORK_DIR"
+   fi
+   flock -u 200 2>/dev/null || true
+}
+trap cleanup EXIT
+WORK_DIR=$(mktemp -d /tmp/softwareupdate.XXXXXX)
 
 /usr/lib/pkgsync/ensure-kernels --configure-only || exit 1
 
@@ -603,9 +615,11 @@ fi
 UPDATES=$(apt-get -s upgrade | grep "Inst" | wc -l)
 if [ "$UPDATES" -gt 0 ]; then
    [ -x $APT_COMMAND ] && echo -e "${GREEN}\nActualizando paquetes...\n${NC}" && check_apt_update
+   DISABLED_FAILED_REPOS=true
    disable_failed_repositories
    $APT_COMMAND $APT_ARGS dist-upgrade || UPGRADE_OK=false
    enable_repositories
+   DISABLED_FAILED_REPOS=false
 else
    echo -e "\n${GREEN}Los paquetes deb del sistema se encuentran completamente actualizados.${NC}"
 fi
@@ -639,8 +653,4 @@ command -v snap >/dev/null 2>&1 && LANG=C snap list --all | awk '/disabled/{prin
      snap remove "$snapname" --revision="$revision"
   done
 
-[ -f /tmp/apterrors ] && rm -f /tmp/apterrors
-
 apagar_equipo && reiniciar_equipo
-
-rm -f $lockfile

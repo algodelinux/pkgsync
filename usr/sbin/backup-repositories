@@ -16,8 +16,8 @@ fi
 
 BACKUP_DIR="/var/backups"
 
-[ -d $BACKUP_DIR ] || mkdir $BACKUP_DIR
+[ -d "$BACKUP_DIR" ] || mkdir -p -- "$BACKUP_DIR"
 
 # Realizamos un backup de los ficheros de fuentes
-tar cfzP $BACKUP_DIR/sources.list.tar.gz /etc/apt/sources.list /etc/apt/sources.list.d
+tar -czf "$BACKUP_DIR/sources.list.tar.gz" -P /etc/apt/sources.list /etc/apt/sources.list.d
 

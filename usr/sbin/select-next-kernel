@@ -8,6 +8,46 @@
 # Fecha:       28 de septiembre de 2026
 # ==============================================================================
 
+parse_grub_config() {
+    local grub_cfg="$1" line title
+    local main_idx=0 sub_idx=0 in_submenu=0 depth=0 submenu_level=0
+    local submenu_title=""
+    targets=()
+    labels=()
+
+    while IFS= read -r line; do
+        if [[ "$line" =~ ^[[:space:]]*submenu[[:space:]]+[\'\"]([^\'\"]+)[\'\"] ]]; then
+            if [ "$in_submenu" -eq 0 ]; then
+                in_submenu=1
+                submenu_title="${BASH_REMATCH[1]}"
+                sub_idx=0
+                submenu_level=$((depth + 1))
+            fi
+        elif [[ "$line" =~ ^[[:space:]]*menuentry[[:space:]]+[\'\"]([^\'\"]+)[\'\"] ]]; then
+            title="${BASH_REMATCH[1]}"
+            if [ "$in_submenu" -eq 1 ]; then
+                targets+=("${main_idx}>${sub_idx}")
+                labels+=("${submenu_title} ──> ${title}")
+                sub_idx=$((sub_idx + 1))
+            else
+                targets+=("${main_idx}")
+                labels+=("${title}")
+                main_idx=$((main_idx + 1))
+            fi
+        fi
+
+        if [[ "$line" =~ \{[[:space:]]*$ ]]; then
+            depth=$((depth + 1))
+        elif [[ "$line" =~ ^[[:space:]]*\}[[:space:]]*$ ]]; then
+            if [ "$in_submenu" -eq 1 ] && [ "$depth" -eq "$submenu_level" ]; then
+                in_submenu=0
+                main_idx=$((main_idx + 1))
+            fi
+            depth=$((depth - 1))
+        fi
+    done < "$grub_cfg"
+}
+
 # Verificar que se ejecute como superusuario
 if [ "$EUID" -ne 0 ]; then
   echo "Error: Este script debe ejecutarse con sudo o como root."
@@ -39,39 +79,7 @@ fi
 echo "Analizando entradas de kernel en: $GRUB_CFG"
 echo "--------------------------------------------------------"
 
-targets=()
-labels=()
-
-main_idx=0
-sub_idx=0
-in_submenu=0
-submenu_title=""
-
-# Leer y parsear el archivo grub.cfg
-while IFS= read -r line; do
-    # Inicio de un submenú
-    if [[ "$line" =~ ^[[:space:]]*submenu[[:space:]]+[\'\"]([^\'\"]+)[\'\"] ]]; then
-        in_submenu=1
-        submenu_title="${BASH_REMATCH[1]}"
-        sub_idx=0
-    # Entrada de menú
-    elif [[ "$line" =~ ^[[:space:]]*menuentry[[:space:]]+[\'\"]([^\'\"]+)[\'\"] ]]; then
-        title="${BASH_REMATCH[1]}"
-        if [ $in_submenu -eq 1 ]; then
-            targets+=("${main_idx}>${sub_idx}")
-            labels+=("${submenu_title} ──> ${title}")
-            ((sub_idx++))
-        else
-            targets+=("${main_idx}")
-            labels+=("${title}")
-            ((main_idx++))
-        fi
-    # Cierre del submenú
-    elif [[ "$line" =~ ^\} ]] && [ $in_submenu -eq 1 ]; then
-        in_submenu=0
-        ((main_idx++))
-    fi
-done < "$GRUB_CFG"
+parse_grub_config "$GRUB_CFG"
 
 if [ ${#targets[@]} -eq 0 ]; then
     echo "Error: No se encontraron entradas de kernel en GRUB."

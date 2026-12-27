@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import gi
+import os
 import psutil
 import signal
 from datetime import datetime
@@ -65,12 +66,19 @@ class PkgSyncIndicator:
         return menu
 
     def find_pkgsync_process(self):
-        for proc in psutil.process_iter(attrs=['exe', 'cmdline', 'name', 'create_time']):
+        for proc in psutil.process_iter(attrs=['exe', 'cmdline', 'name', 'create_time', 'status']):
             try:
+                if proc.info.get('status') == psutil.STATUS_ZOMBIE:
+                    continue
                 exe = proc.info.get('exe') or ""
-                cmdline = " ".join(proc.info.get('cmdline', []))
+                cmdline = proc.info.get('cmdline') or []
                 name = proc.info.get('name', "")
-                if PKGSYNC_PATH in exe or PKGSYNC_PATH in cmdline or name == "pkgsync":
+                interpreter = os.path.basename(cmdline[0]) if cmdline else ""
+                script_invocation = (
+                    interpreter in {"bash", "sh", "pkgsync"}
+                    and PKGSYNC_PATH in cmdline[1:]
+                )
+                if exe == PKGSYNC_PATH or script_invocation or name == "pkgsync":
                     return proc
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 continue
@@ -86,7 +94,9 @@ class PkgSyncIndicator:
         running = proc is not None
 
         if running and not self.was_running:
-            self.pkgsync_start = datetime.now()
+            create_time = proc.info.get('create_time')
+            self.pkgsync_start = datetime.fromtimestamp(create_time) if create_time else datetime.now()
+            self.last_duration = "00:00"
             self.first_run_done = True
             if not self.notification_shown:
                 GLib.idle_add(self.show_running_notification_once)
@@ -95,20 +105,27 @@ class PkgSyncIndicator:
                 self.label_update_id = GLib.timeout_add_seconds(1, self.update_label)
 
         elif not running and self.was_running:
-            # Notificación de finalización
-            notif = Notify.Notification.new(
-                "Actualización completada",
-                "Las actualizaciones de paquetes han finalizado correctamente.",
-                ICON_RUNNING
-            )
-            notif.set_urgency(Notify.Urgency.CRITICAL)
-            notif.show()
-            # Desaparece automáticamente tras 5 segundos
-            GLib.timeout_add_seconds(5, lambda: (notif.close(), False))
+            GLib.idle_add(self.show_completed_notification)
             self.notification_shown = False  # Reiniciar para la siguiente sincronización
 
         self.was_running = running
         GLib.idle_add(self.set_status, running, self.pkgsync_start)
+
+    def show_completed_notification(self):
+        notif = Notify.Notification.new(
+            "Actualización completada",
+            "Las actualizaciones de paquetes han finalizado.",
+            ICON_RUNNING
+        )
+        notif.set_urgency(Notify.Urgency.CRITICAL)
+        notif.show()
+        GLib.timeout_add_seconds(5, self.close_notification, notif)
+        return False
+
+    @staticmethod
+    def close_notification(notif):
+        notif.close()
+        return False
 
     def format_duration_short(self):
         if not self.pkgsync_start:
@@ -152,7 +169,7 @@ class PkgSyncIndicator:
         notif.set_urgency(Notify.Urgency.CRITICAL)
         notif.show()
         # Cerrar automáticamente tras 10 segundos
-        GLib.timeout_add_seconds(10, lambda: (notif.close(), False))
+        GLib.timeout_add_seconds(10, self.close_notification, notif)
         return False
 
     def update_label(self):
@@ -177,8 +194,8 @@ class PkgSyncIndicator:
 
 
 def main():
-    signal.signal(signal.SIGINT, signal.SIG_DFL)
     app = PkgSyncIndicator()
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, app.quit, None)
     Gtk.main()
 
 

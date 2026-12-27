@@ -45,6 +45,9 @@ jobs:
             echo "No se encontraron scripts shell"
           fi
 
+      - name: ShellCheck en maintainer scripts y pruebas
+        run: shellcheck -x --severity=error debian/preinst debian/postinst debian/postrm tests/*.sh
+
   regression-tests:
     name: Pruebas de regresión
     runs-on: ubuntu-latest
@@ -56,6 +59,12 @@ jobs:
 
       - name: Política de kernels
         run: tests/kernel-policy-test.sh
+
+      - name: Scripts del sistema
+        run: tests/script-regressions.sh
+
+      - name: Indicador de pkgsync
+        run: python3 tests/pkgsync-appindicator-test.py
 
   python-syntax:
     name: Sintaxis de scripts Python
@@ -103,9 +112,9 @@ jobs:
           $SUDO apt-get update -qq
           $SUDO apt-get install -y -qq devscripts debhelper build-essential
 
-      - name: Fijar versión 3.27~${{ matrix.release }} en debian/changelog
+      - name: Fijar versión 3.28~${{ matrix.release }} en debian/changelog
         run: |
-          sed -i "1s/^pkgsync (3.27) ubuntu;/pkgsync (3.27~${{ matrix.release }}1) ${{ matrix.release }};/" debian/changelog
+          sed -i "1s/^pkgsync (3.28) ubuntu;/pkgsync (3.28~${{ matrix.release }}1) ${{ matrix.release }};/" debian/changelog
           head -1 debian/changelog
 
       - name: Construir el paquete
@@ -121,5 +130,5 @@ jobs:
       - name: Subir artefacto del paquete
         uses: actions/upload-artifact@v4
         with:
-          name: pkgsync-3.27~${{ matrix.release }}
+          name: pkgsync-3.28~${{ matrix.release }}
           path: dist/*.deb

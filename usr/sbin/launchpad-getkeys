@@ -32,12 +32,12 @@ WHITE='\033[1;37m'
 CYAN='\033[36m'
 NC='\033[0m' # No Color
 
-UPDATE_LOG="/tmp/updateresults"
+UPDATE_LOG=""
 # deb822: las claves ya no deben ir a /etc/apt/trusted.gpg.d, sino a
 # /usr/share/keyrings, referenciadas mediante Signed-By en los .sources
 KEYRING_DIR="/usr/share/keyrings"
 OLDKEYFILE="/etc/apt/trusted.gpg"
-KEYPATHS="/usr/share/keyrings /etc/apt/keyrings /etc/apt/trusted.gpg.d"
+KEYPATHS=(/usr/share/keyrings /etc/apt/keyrings /etc/apt/trusted.gpg.d)
 SOURCES_LIST_D="/etc/apt/sources.list.d"
 # AUX 2026-12-24: parametrizables solo para pruebas locales; por defecto, igual.
 SOURCES_LIST_MAIN="${SOURCES_LIST_MAIN:-/etc/apt/sources.list}"
@@ -66,47 +66,53 @@ function HELP () {
     exit 0
 }
 
+function expired_key_fingerprints () {
+    local keyfile="$1"
+    LC_ALL=C gpg --no-default-keyring --keyring="$keyfile" --with-colons --list-keys 2>/dev/null |
+        awk -F: '$1 == "pub" { expired = ($2 == "e"); next } expired && $1 == "fpr" { print $10; expired = 0 }'
+}
+
+function remove_expired_from_keyring () {
+    local keyfile="$1" keyid
+    while IFS= read -r keyid; do
+        [[ "$keyid" =~ ^([[:xdigit:]]{40}|[[:xdigit:]]{64})$ ]] || continue
+        echo -e "${GREEN}Removing key $keyid from $keyfile${NC}"
+        gpg --no-default-keyring --keyring="$keyfile" --batch --yes --delete-keys "$keyid"
+    done < <(expired_key_fingerprints "$keyfile")
+}
+
 function remove_expired_keys () {
+    local KEYPATH keyfile mimetype
     echo -e "${CYAN}Checking for expired keys...${NC}"
     if [ -f "$OLDKEYFILE" ]; then
-        LC_ALL=C gpg --no-default-keyring --keyring="$OLDKEYFILE" --list-keys | grep -E 'pub.*expired' -A 1 > /tmp/expiredkeys
-        if [ -s /tmp/expiredkeys ]; then
-            for keyid in $(grep -E '[[:xdigit:]]{40}' /tmp/expiredkeys); do
-                echo -e "${GREEN}Removing key $keyid from $OLDKEYFILE${NC}"
-                gpg --no-default-keyring --keyring="$OLDKEYFILE" --batch --yes --delete-keys "$keyid"
-            done
-        fi
+        remove_expired_from_keyring "$OLDKEYFILE"
     fi
 
-    for KEYPATH in $KEYPATHS; do
-        if [ -d "$KEYPATH" ] && [ "$(ls -A "$KEYPATH")" ]; then
-            for keyfile in $(find "$KEYPATH" -type f -not -name "*~"); do
-                mimetype=$(file --mime "$keyfile")
-                if [[ "$mimetype" == *"charset=binary"* ]]; then
-                    LC_ALL=C gpg --no-default-keyring --keyring="$keyfile" --list-keys | grep -E 'pub.*expired' -A 1 > /tmp/expiredkeys
-                    if [ -s /tmp/expiredkeys ]; then
-                        for keyid in $(grep -E '[[:xdigit:]]{40}' /tmp/expiredkeys); do
-                            echo -e "${GREEN}Removing key $keyid from $keyfile${NC}"
-                            gpg --no-default-keyring --keyring="$keyfile" --batch --yes --delete-keys "$keyid"
-                        done
-                    fi
-                else
-                    # FIX 2 (2026-12-24): apt acepta claves ASCII armored (.asc);
-                    # no se borran automaticamente. Solo se informa.
-                    echo -e "${CYAN}Keeping ASCII key file $keyfile (apt accepts ASCII armored keys; manual review if unreferenced)${NC}"
-                fi
-            done
-        fi
+    for KEYPATH in "${KEYPATHS[@]}"; do
+        [ -d "$KEYPATH" ] || continue
+        while IFS= read -r -d '' keyfile; do
+            mimetype=$(file --mime "$keyfile")
+            if [[ "$mimetype" == *"charset=binary"* ]]; then
+                remove_expired_from_keyring "$keyfile"
+            else
+                # FIX 2 (2026-12-24): apt acepta claves ASCII armored (.asc);
+                # no se borran automaticamente. Solo se informa.
+                echo -e "${CYAN}Keeping ASCII key file $keyfile (apt accepts ASCII armored keys; manual review if unreferenced)${NC}"
+            fi
+        done < <(find "$KEYPATH" -type f -not -name "*~" -print0)
     done
-    rm -f /tmp/expiredkeys
 }
 
 check_official_repos() {
-    local pattern="$1"
-    local files=(/etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources)
+    local pattern="$1" f
+    local files=("$SOURCES_LIST_MAIN" "$SOURCES_LIST_D"/*.list "$SOURCES_LIST_D"/*.sources)
+    local existing_files=()
 
     # Filtrar solo archivos existentes
-    files=( $(for f in "${files[@]}"; do [ -f "$f" ] && echo "$f"; done) )
+    for f in "${files[@]}"; do
+        [ -f "$f" ] && existing_files+=("$f")
+    done
+    files=("${existing_files[@]}")
     [ ${#files[@]} -eq 0 ] && return 1
 
     # Buscar repositorios oficiales en todos los archivos
@@ -1041,7 +1047,7 @@ PURGE_ONLY="no"
 
 [ -s /etc/default/launchpad-getkeys ] && . /etc/default/launchpad-getkeys
 
-while getopts "k:p:rchmPf\?" opt; do
+while getopts "k:p:rchmPfh" opt; do
     case "$opt" in
         k ) KEYSERVER="$OPTARG" ;;
         p ) PROXY="$OPTARG" ;;
@@ -1050,43 +1056,36 @@ while getopts "k:p:rchmPf\?" opt; do
         m ) MIGRATE_TRUSTED="yes" ;;
         P ) PURGE_ONLY="yes" ;;
         f ) FORCE_UPDATE=1 ;;
-        h | \? ) HELP ;;
+        h ) HELP ;;
+        \? ) echo -e "${RED}Error: invalid option -$OPTARG${NC}" >&2; exit 1 ;;
     esac
 done
 shift $((OPTIND -1))
 
-if [[ $SERVER ]] && [[ $PORT ]]; then
-   ping -c 1 $SERVER >/dev/null 2>&1
-
-   if [ $? -eq 0 ]; then
-       PROXY=http://$SERVER:$PORT
+if [ -n "${SERVER:-}" ] && [ -n "${PORT:-}" ]; then
+   if ping -c 1 -- "$SERVER" >/dev/null 2>&1; then
+       PROXY="http://$SERVER:$PORT"
    fi
 fi
 
-if [[ $KEYSERVER ]]; then
-	KEYSERVERANDPORT=$(echo $KEYSERVER | grep ":")
-	if [[ ! $KEYSERVERANDPORT ]]; then
-	   echo -e "${RED}Error: please enter a keyserver and a port, like so: sudo launchpad-getkeys -k SERVER:PORT${NC}"
-	   exit 0
-	fi
+if [ -n "${KEYSERVER:-}" ] && [[ "$KEYSERVER" != *:* ]]; then
+   echo -e "${RED}Error: please enter a keyserver and a port, like so: sudo launchpad-getkeys -k SERVER:PORT${NC}" >&2
+   exit 1
 fi
 
-if [[ $PROXY ]]; then
-	PROXYSERVERANDPORT=$(echo $PROXY | grep ":")
-	if [[ ! $PROXYSERVERANDPORT ]]; then
-	   echo -e "${RED}Error: please enter a proxyserver and a port, like so: sudo launchpad-getkeys -p http://PROXYSERVER:PORT${NC}"
-	   exit 0
-	fi
+if [ -n "${PROXY:-}" ] && [[ "$PROXY" != *:* ]]; then
+   echo -e "${RED}Error: please enter a proxyserver and a port, like so: sudo launchpad-getkeys -p http://PROXYSERVER:PORT${NC}" >&2
+   exit 1
 fi
 
 PROXY_OPTS=()
 if [[ ! -z ${PROXY:-} ]]; then
-   PROXY_OPTS=( --keyserver-options http-proxy=$PROXY )
+   PROXY_OPTS=( --keyserver-options "http-proxy=$PROXY" )
 fi
 
 KEYSRV_OPTS=( --keyserver hkp://keyserver.ubuntu.com:80 )
 if [[ $KEYSERVER ]]; then
-    KEYSRV_OPTS=( --keyserver hkp://$KEYSERVER )
+    KEYSRV_OPTS=( --keyserver "hkp://$KEYSERVER" )
 fi
 
 if [[ "$REMOVE_EXPIRED_KEYS" == "yes" ]]; then
@@ -1100,7 +1099,9 @@ DISTRO_ID=$(grep '^ID=' /etc/os-release | cut -d'=' -f2 | tr -d '"')
 install_keyring_if_missing "$DISTRO_ID"
 mkdir -p "$KEYRING_DIR" "$SOURCES_LIST_D"
 # FIX 4: registro de keyrings creados/actualizados en esta ejecucion
-RUN_KEYRINGS_FILE=$(mktemp)
+UPDATE_LOG=$(mktemp) || exit 1
+RUN_KEYRINGS_FILE=$(mktemp) || { rm -f -- "$UPDATE_LOG"; exit 1; }
+trap 'rm -f -- "$UPDATE_LOG" "$RUN_KEYRINGS_FILE"' EXIT
 
 # FIX 5 (2026-12-24): se ELIMINA el borrado automatico de importaciones anteriores
 # (launchpad-getkeys_imported____*). Borrar keyrings referenciados dejaba Signed-By:
@@ -1200,6 +1201,4 @@ clean_trusted_gpg_d
 # Eliminar ficheros .gpg de /usr/share/keyrings y /etc/apt/keyrings que ya no estén referenciados
 remove_unreferenced_keyrings
 
-rm -f "$RUN_KEYRINGS_FILE"
 echo -e "${GREEN}\nDone. Run 'sudo apt-get update' again to verify that no key errors remain.${NC}"
-#rm -f "$UPDATE_LOG"

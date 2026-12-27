@@ -6,8 +6,8 @@
 
 BACKUP_DIR="/var/backups"
 
-[ -d $BACKUP_DIR ] || mkdir $BACKUP_DIR
+[ -d "$BACKUP_DIR" ] || mkdir -p -- "$BACKUP_DIR"
 
 # Listamos el contenido del fichero de backup de los ficheros de fuentes
-[ -f $BACKUP_DIR/sources.list.tar.gz ] && tar tvf $BACKUP_DIR/sources.list.tar.gz
+[ -f "$BACKUP_DIR/sources.list.tar.gz" ] && tar tvf "$BACKUP_DIR/sources.list.tar.gz"
 

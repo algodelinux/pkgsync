@@ -22,35 +22,43 @@ test -d /etc/pkgsync || mkdir /etc/pkgsync
 test -f /etc/pkgsync/mayhave || touch /etc/pkgsync/mayhave
 test -f /etc/pkgsync/maynothave || touch /etc/pkgsync/maynothave
 
-codename=`lsb_release --codename | cut -f2`
+WORK_DIR=$(mktemp -d /tmp/musthave-build.XXXXXX) || exit 1
+trap 'rm -rf -- "$WORK_DIR"' EXIT
+FECHA=$(date +"%Y%m%d")
+codename=$(lsb_release --codename | cut -f2)
 
-case $codename in
+case "$codename" in
 "squeeze")
-  test -s /etc/pkgsync/musthave && mv /etc/pkgsync/musthave /etc/pkgsync/musthave.$(date +"%Y%m%d") && echo -e "${GREEN}Realizando backup de /etc/pkgsync/musthave en /etc/pkgsync/musthave.$(date +'%Y%m%d')${NC}"
+  test -s /etc/pkgsync/musthave && mv /etc/pkgsync/musthave "/etc/pkgsync/musthave.$FECHA" && echo -e "${GREEN}Realizando backup de /etc/pkgsync/musthave en /etc/pkgsync/musthave.$FECHA${NC}"
 
   echo -e "${GREEN}Generando lista de paquetes instalados en /etc/pkgsync/musthave...${NC}"
   aptitude show "?installed ?not(?priority(required)) ?not(?essential) ?not(?automatic)" | grep -e ^Package -e ^Paquete | cut -f 2 -d " " | sort > /etc/pkgsync/musthave
   ;;
 "wheezy"|"jessie"|"bullseye"|"bookworm"|"trixie")
-  test -s /etc/pkgsync/musthave && mv /etc/pkgsync/musthave /etc/pkgsync/musthave.$(date +"%Y%m%d") && echo -e "${GREEN}Realizando backup de /etc/pkgsync/musthave en /etc/pkgsync/musthave.$(date +'%Y%m%d')${NC}"
+  test -s /etc/pkgsync/musthave && mv /etc/pkgsync/musthave "/etc/pkgsync/musthave.$FECHA" && echo -e "${GREEN}Realizando backup de /etc/pkgsync/musthave en /etc/pkgsync/musthave.$FECHA${NC}"
 
   echo -e "${GREEN}Generando lista de paquetes instalados en /etc/pkgsync/musthave...${NC}"
   aptitude show "?installed ?not(?priority(required)) ?not(?essential) ?not(?automatic)" | grep -e ^Package -e ^Paquete | cut -f 2 -d " " | sort > /etc/pkgsync/musthave
   echo -e "${GREEN}Obteniendo lista de paquetes multiarch...${NC}"
-  aptitude show "?installed ?multiarch(same)" | grep -e ^Package -e ^Paquete | cut -f 2 -d " " > /tmp/same
-  sort -u -o /tmp/same /tmp/same
+  aptitude show "?installed ?multiarch(same)" | grep -e ^Package -e ^Paquete | cut -f 2 -d " " > "$WORK_DIR/same"
+  sort -u -o "$WORK_DIR/same" "$WORK_DIR/same"
 
   echo -e "${GREEN}Procesando lista de paquetes multiarch...${NC}"
-  for paquete in `cat /tmp/same`; do
+  while IFS= read -r paquete; do
+      [ -n "$paquete" ] || continue
       paquete_escaped=$(printf '%s\n' "$paquete" | sed 's/[][\\.*^$(){}?+|\/]/\\&/g')
-      sed -i "/${paquete_escaped}/d" /etc/pkgsync/musthave
-      dpkg -l|grep "$paquete:i386" 1>/dev/null && echo "$paquete:i386" >> /etc/pkgsync/musthave
-      dpkg -l|grep "$paquete:amd64" 1>/dev/null && echo "$paquete:amd64" >> /etc/pkgsync/musthave
-  done
+      sed -i -E "/^[[:blank:]]*${paquete_escaped}(:[a-z0-9-]+)?([[:blank:]]*($|#)).*$/d" /etc/pkgsync/musthave
+      if dpkg-query -W -f='${Status}' "$paquete:i386" 2>/dev/null | grep -q '^install ok installed$'; then
+          echo "$paquete:i386" >> /etc/pkgsync/musthave
+      fi
+      if dpkg-query -W -f='${Status}' "$paquete:amd64" 2>/dev/null | grep -q '^install ok installed$'; then
+          echo "$paquete:amd64" >> /etc/pkgsync/musthave
+      fi
+  done < "$WORK_DIR/same"
   sort -u -o /etc/pkgsync/musthave /etc/pkgsync/musthave
   ;;
 "trusty"|"bionic"|"jammy"|"noble")
-  test -s /etc/pkgsync/musthave && mv /etc/pkgsync/musthave /etc/pkgsync/musthave.$(date +"%Y%m%d") && echo -e "${GREEN}Realizando backup de /etc/pkgsync/musthave en /etc/pkgsync/musthave.$(date +'%Y%m%d')${NC}"
+  test -s /etc/pkgsync/musthave && mv /etc/pkgsync/musthave "/etc/pkgsync/musthave.$FECHA" && echo -e "${GREEN}Realizando backup de /etc/pkgsync/musthave en /etc/pkgsync/musthave.$FECHA${NC}"
 
   echo -e "${GREEN}Generando lista de paquetes instalados en /etc/pkgsync/musthave...${NC}"
   aptitude search '~i !~M' -F '%p' --disable-columns | sort -u > /etc/pkgsync/musthave

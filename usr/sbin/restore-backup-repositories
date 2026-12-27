@@ -15,8 +15,8 @@ fi
 
 BACKUP_DIR="/var/backups"
 
-[ -d $BACKUP_DIR ] || mkdir $BACKUP_DIR
+[ -d "$BACKUP_DIR" ] || mkdir -p -- "$BACKUP_DIR"
 
 # Restauramos repositorios
-[ -f $BACKUP_DIR/sources.list.tar.gz ] && tar xfzP $BACKUP_DIR/sources.list.tar.gz
+[ -f "$BACKUP_DIR/sources.list.tar.gz" ] && tar -xzf "$BACKUP_DIR/sources.list.tar.gz" -P
 

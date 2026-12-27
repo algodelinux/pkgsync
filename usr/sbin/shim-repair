@@ -30,13 +30,13 @@ get_disk_by_id() {
     target_real=$(readlink -f "$1")
     local link
 
-    for link in /dev/disk/by-id/*-part*; do
+    while IFS= read -r -d '' link; do
         [ -e "$link" ] || continue
         if [ "$(readlink -f "$link")" = "$target_real" ]; then
             echo "$link"
             return 0
         fi
-    done
+    done < <(find /dev/disk/by-id -maxdepth 1 -type l ! -name '*-part*' -print0 2>/dev/null)
 
     # Fallback al dispositivo directo si no existe enlace en /dev/disk/by-id
     echo "$1"
@@ -125,8 +125,8 @@ install_shim_if_uefi() {
         }
     fi
 
-    # Actualizar debconf con el by-id real de la partición EFI actual
-    EFI_BY_ID=$(get_disk_by_id "$EFI_PARTITION")
+    # Actualizar debconf con el by-id real del disco EFI actual
+    EFI_BY_ID=$(get_disk_by_id "$EFI_DISK")
     echo "Actualizando debconf (grub-efi/install_devices) -> $EFI_BY_ID"
     update_grub_debconf "$EFI_BY_ID"
 

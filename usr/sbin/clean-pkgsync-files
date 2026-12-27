@@ -12,25 +12,25 @@ if (( $EUID != 0 )); then
    exit 1
 fi
 
-:>/var/log/pkgsync/removefromlists.log
+mkdir -p /var/log/pkgsync
+:>/var/log/pkgsync/removedfromlists.log
 
-for fichero in $(find /etc/pkgsync -type f -not -name "*.all" -not -name "*.bak*" -not -name "musthave.[[:digit:]]*"); do
+while IFS= read -r -d '' fichero; do
     if [ -s "$fichero" ]; then
-       for linea in $(sed '/^[[:blank:]]*#/d;s/#.*//;' $fichero); do
-           paquete=$(echo $linea | cut -f1 -d" ")
+       while IFS= read -r linea; do
+           IFS=$' \t' read -r paquete _ <<< "$linea"
+           [ -n "$paquete" ] || continue
            echo "Checking $fichero: $paquete"
 
-           LC_ALL=C apt-cache --quiet=0 policy $paquete 2>&1 | tr -d " " | grep -e 'Candidate:(none)' -e 'N:Unabletolocatepackage' 2>&1>/dev/null
-
-           if [ $? -eq 0 ]; then
+           if LC_ALL=C apt-cache --quiet=0 policy "$paquete" 2>&1 | tr -d " " | grep -q -e 'Candidate:(none)' -e 'N:Unabletolocatepackage'; then
               echo "Removed package $paquete from file $fichero"
               echo "Removed package $paquete from file $fichero" >> /var/log/pkgsync/removedfromlists.log
 
               paquete_escaped=$(printf '%s\n' "$paquete" | sed 's/[][\\.*^$(){}?+|\/]/\\&/g')
-              sed -i "/${paquete_escaped}/d" "$fichero"
+              sed -i -E "/^[[:blank:]]*${paquete_escaped}([[:blank:]]*($|#)).*$/d" "$fichero"
            fi
-       done
+       done < <(sed '/^[[:blank:]]*#/d;s/#.*//;' "$fichero")
     fi
-done
+done < <(find /etc/pkgsync -type f -not -name "*.all" -not -name "*.bak*" -not -name "*.[[:digit:]]*" -print0)
 echo "See /var/log/pkgsync/removedfromlists.log"
 

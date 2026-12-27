@@ -29,6 +29,9 @@ if [ "$(id -u)" -ne 0 ]; then
    exit 1
 fi
 
+WORK_DIR=$(mktemp -d /tmp/solve-apt-errors.XXXXXX) || exit 1
+trap 'rm -rf -- "$WORK_DIR"' EXIT
+
 # Determina si un nombre de paquete es un kernel de nube/GPU (o un
 # componente suyo: imagen, módulos, módulos-extra, headers, meta).
 # Se usa para que los mecanismos de reparación nunca los reinstalen.
@@ -269,7 +272,7 @@ install_packages() {
 
 unlock_dpkg() {
    local TIME_MINUTES="${1:-5}"
-   local pid etime comm args days h m minutes action_desc
+   local pid etime comm args minutes action_desc
 
    ps -eo pid,etimes,comm,args --sort=etimes | while read -r pid etime comm args; do
       case "$comm" in
@@ -334,14 +337,13 @@ reinstall_broken_dpkg() {
 }
 
 restore_ldconfig() {
-   local TMPDIR="/tmp/libc-bin-restore"
-   mkdir -p "$TMPDIR"
+   local TMPDIR="$WORK_DIR/libc-bin-restore"
 
    if command -v ldconfig >/dev/null 2>&1; then
-      rm -rf "$TMPDIR"
       return 0
    fi
 
+   mkdir -p "$TMPDIR"
    echo -e "$WARN ldconfig no encontrado. Procediendo a restaurarlo..."
 
    local DISTRO VERSION_ID ARCH REPO PKG_VER PKG_URL PKG_NAME PKG_PATH
@@ -359,17 +361,17 @@ restore_ldconfig() {
    echo -e "$INFO Sistema detectado: $DISTRO $VERSION_ID ($ARCH)"
 
    case "$DISTRO" in
-      ubuntu) REPO="http://archive.ubuntu.com/ubuntu" ;;
-      debian) REPO="http://deb.debian.org/debian" ;;
+      ubuntu) REPO="https://archive.ubuntu.com/ubuntu" ;;
+      debian) REPO="https://deb.debian.org/debian" ;;
       *) echo -e "$FAIL Distribución no soportada: $DISTRO"; return 1 ;;
    esac
 
    PKG_VER=$(apt-cache policy libc-bin 2>/dev/null | awk '/Candidate:/ {print $2}')
 
-   if [ -z "$PKG_VER" ]; then
+   if [ -z "$PKG_VER" ] || [ "$PKG_VER" = "(none)" ]; then
       echo -e "$WARN No se pudo determinar versión de libc-bin con apt-cache, usando fallback..."
       local RELPATH
-      RELPATH=$(curl -s "${REPO}/dists/${VERSION_CODENAME:-stable}/main/binary-${ARCH}/Packages.gz" \
+      RELPATH=$(curl -fsSL "${REPO}/dists/${VERSION_CODENAME:-stable}/main/binary-${ARCH}/Packages.gz" \
                 | gunzip -c 2>/dev/null \
                 | awk '/^Package: libc-bin/{found=1} found && /^Filename:/{print $2; exit}')
       [ -n "$RELPATH" ] && PKG_URL="${REPO}/${RELPATH}"
@@ -382,7 +384,7 @@ restore_ldconfig() {
 
    if [ -z "$PKG_URL" ]; then
       echo -e "$FAIL No se pudo obtener la URL de libc-bin."
-      rm -rf "$TMPDIR"
+      rm -rf -- "$TMPDIR"
       return 1
    fi
 
@@ -392,7 +394,7 @@ restore_ldconfig() {
    echo -e "$LOG Descargando $PKG_NAME ..."
    if ! curl -fsSL -o "$PKG_PATH" "$PKG_URL"; then
       echo -e "$FAIL No se pudo descargar $PKG_NAME."
-      rm -rf "$TMPDIR"
+      rm -rf -- "$TMPDIR"
       return 1
    fi
 
@@ -401,7 +403,7 @@ restore_ldconfig() {
 
    if [ ! -f "$TMPDIR/extracted/sbin/ldconfig" ]; then
       echo -e "${FAIL}No se encontró ldconfig dentro del paquete descargado."
-      rm -rf "$TMPDIR"
+      rm -rf -- "$TMPDIR"
       return 1
    fi
 
@@ -422,7 +424,7 @@ restore_ldconfig() {
    wait_while_locked
    apt-get -f install -y 2>&1 | tee -a "$LOG_FILE" || true
 
-   rm -rf "$TMPDIR"
+   rm -rf -- "$TMPDIR"
    echo -e "$OK Proceso completado. ldconfig debería estar operativo."
 }
 
@@ -460,7 +462,7 @@ install_shim_if_uefi() {
       local TMPDIR PACKAGES pkg DEB_FILES
       TMPDIR=$(mktemp -d) || exit 1
       cd "$TMPDIR" || exit 1
-      trap 'rm -rf "$TMPDIR"' EXIT
+      trap 'rm -rf -- "$TMPDIR"' EXIT
 
       apt-get update -qq
 
@@ -549,7 +551,7 @@ fi
 if pgrep sinc_puppet >/dev/null; then killprocess sinc_puppet "$((TIMEOUT_FOR_SINC_PUPPET * 60))"; fi
 
 # Buscamos procesos dpkg/apt detenidos más de 5 minutos (valor por defecto)
-unlock_dpkg
+unlock_dpkg 5
 
 # Purgamos kernels de nube/GPU al principio...
 purge_cloud_kernels
@@ -573,7 +575,7 @@ wait_while_locked; very_bad_state_packages=$(dpkg -l | awk '/^.HR/ {print $2}')
 if [ -n "$very_bad_state_packages" ]; then
    echo -e "${INFO}Tratando de reparar paquetes en muy mal estado.${NC}" | tee -a "$LOG_FILE"
    for packagename in $very_bad_state_packages; do
-      mv /var/lib/dpkg/info/"$packagename".* /tmp/ 2>/dev/null
+      find /var/lib/dpkg/info -maxdepth 1 -name "${packagename}.*" -exec mv -t "$WORK_DIR" -- {} + 2>/dev/null || true
       wait_while_locked; dpkg --purge --force-all "$packagename"
       wait_while_locked
       if ! is_cloud_kernel "$packagename"; then
@@ -591,7 +593,7 @@ wait_while_locked; inconsistent_packages=$(dpkg -l | awk '/^iU/ {print $2}')
 if [ -n "$inconsistent_packages" ]; then
    echo -e "${INFO}Tratando de reparar paquetes en estado ^iU.${NC}" | tee -a "$LOG_FILE"
    for packagename in $inconsistent_packages; do
-      mv /var/lib/dpkg/info/"$packagename".* /tmp/ 2>/dev/null
+      find /var/lib/dpkg/info -maxdepth 1 -name "${packagename}.*" -exec mv -t "$WORK_DIR" -- {} + 2>/dev/null || true
       wait_while_locked; dpkg --remove --force-remove-reinstreq "$packagename"
    done
 fi
@@ -615,26 +617,26 @@ if [ -n "$bad_packages" ]; then
 fi
 
 wait_while_locked
-apt-get check 1>/dev/null 2>/tmp/apterrors
+apt-get check 1>/dev/null 2>"$WORK_DIR/apterrors"
 
-if [ -s /tmp/apterrors ]; then
-   if grep -q 'Unable to acquire the dpkg frontend lock' /tmp/apterrors; then
+if [ -s "$WORK_DIR/apterrors" ]; then
+   if grep -q 'Unable to acquire the dpkg frontend lock' "$WORK_DIR/apterrors"; then
       pgrep aptitude >/dev/null && killprocess aptitude "$AFTER_TIMEOUT"
       pgrep apt-get  >/dev/null && killprocess apt-get  "$AFTER_TIMEOUT"
       pgrep dpkg     >/dev/null && killprocess dpkg     "$AFTER_TIMEOUT"
    fi
 
-   if grep -q "Unmet dependencies." /tmp/apterrors; then
+   if grep -q "Unmet dependencies." "$WORK_DIR/apterrors"; then
       wait_while_locked; dpkg --configure -a 2>&1 | tee -a "$LOG_FILE"
       wait_while_locked; apt-get -f install -y 2>&1 | tee -a "$LOG_FILE"
    fi
 
-   if grep -q "dpkg was interrupted" /tmp/apterrors; then
+   if grep -q "dpkg was interrupted" "$WORK_DIR/apterrors"; then
       wait_while_locked; dpkg --configure -a 2>&1 | tee -a "$LOG_FILE"
       wait_while_locked; apt-get -f install -y 2>&1 | tee -a "$LOG_FILE"
    fi
 
-   if grep -qE 'Encountered a section with no Package: header|Problem with MergeList ' /tmp/apterrors; then
+   if grep -qE 'Encountered a section with no Package: header|Problem with MergeList ' "$WORK_DIR/apterrors"; then
       rm -r /var/lib/apt/lists/* 2>/dev/null
       wait_while_locked; apt-get update
       wait_while_locked; dpkg --configure -a 2>&1 | tee -a "$LOG_FILE"

@@ -23,11 +23,22 @@ FLAVORS='aws|azure|gcp|oracle|nvidia|iotg|lowlatency'
 # Release del kernel en ejecución (p. ej. 6.8.0-45-generic): nunca se purga.
 running_release=$(uname -r)
 
-mapfile -t kernels < <(
+is_running_kernel_package() {
+    local pkg="${1%%:*}"
+    [[ "$pkg" == *-"$running_release" || "$pkg" == *-"$running_release"-signed ]]
+}
+
+mapfile -t candidates < <(
     dpkg-query -W -f='${binary:Package}\n' 2>/dev/null \
-    | grep -E "^linux-(image|image-unsigned|headers|modules|modules-extra|buildinfo|tools|cloud-tools)[-A-Za-z0-9.]*-(${FLAVORS})$|^linux-(${FLAVORS})(-[a-z0-9.-]+)?$" \
-    | grep -v -- "-${running_release//./\\.}$" || true
+    | grep -E "^linux-(image|image-unsigned|headers|modules|modules-extra|buildinfo|tools|cloud-tools)[-A-Za-z0-9.]*-(${FLAVORS})(-signed)?(:[a-z0-9-]+)?$|^linux-(${FLAVORS})(-[a-z0-9.-]+)?(:[a-z0-9-]+)?$" || true
 )
+
+kernels=()
+for pkg in "${candidates[@]}"; do
+    if ! is_running_kernel_package "$pkg"; then
+        kernels+=("$pkg")
+    fi
+done
 
 if [ "${#kernels[@]}" -eq 0 ]; then
     cat <<EOF
@@ -52,7 +63,7 @@ fi
 get_http_date() {
     local server fecha
     for server in archive.ubuntu.com security.ubuntu.com www.google.com; do
-        fecha=$(curl -sI --max-time 5 "http://$server" 2>/dev/null \
+        fecha=$(curl -sI --max-time 5 "https://$server" 2>/dev/null \
                 | awk 'tolower($1)=="date:"{$1="";sub(/^ +/,"");print}')
         [ -n "$fecha" ] && { printf '%s\n' "$fecha"; return 0; }
     done

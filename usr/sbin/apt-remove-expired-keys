@@ -30,42 +30,46 @@ YELLOW='\e[1;33m'
 NC='\e[0m' # No Color
 
 
+expired_key_fingerprints() {
+    local keyfile="$1"
+    LC_ALL=C gpg --no-default-keyring --keyring="$keyfile" --with-colons --list-keys 2>/dev/null |
+        awk -F: '$1 == "pub" { expired = ($2 == "e"); next } expired && $1 == "fpr" { print $10; expired = 0 }'
+}
+
+is_binary_keyring() {
+    file --mime "$1" 2>/dev/null | grep -qi 'charset=binary'
+}
+
+remove_expired_from_keyring() {
+    local keyfile="$1" keyid
+    while IFS= read -r keyid; do
+        [[ "$keyid" =~ ^([[:xdigit:]]{40}|[[:xdigit:]]{64})$ ]] || continue
+        echo -e "${GREEN}Deleting KEY $keyid from $keyfile${NC}"
+        gpg --no-default-keyring --keyring="$keyfile" --batch --yes --delete-keys "$keyid"
+    done < <(expired_key_fingerprints "$keyfile")
+}
+
 # Ensure we're running as root
 if [ "$(id -u)" != 0 ]; then
         echo -e "${RED}ERROR: This script must run as root.${NC}" 1>&2
         exit 1
 fi
 
-
 OLDKEYFILE="/etc/apt/trusted.gpg"
-KEYPATHS="/usr/share/keyrings /etc/apt/keyrings /etc/apt/trusted.gpg.d"
+KEYPATHS=(/usr/share/keyrings /etc/apt/keyrings /etc/apt/trusted.gpg.d)
 
-if [ -f $OLDKEYFILE ]; then
-   LC_ALL=C gpg --no-default-keyring --keyring=$OLDKEYFILE --list-keys | grep -E pub.*expired -A 1 > /tmp/expiredkeys
-
-   if [ -s /tmp/expiredkeys ]; then
-      for keyid in $(grep -E [[:xdigit:]]{40} /tmp/expiredkeys | sed 's/^ *//; s/ *$//; /^$/d; /^\s*$/d; s/^\t*//; s/\t*$//;'); do
-          echo -e "${GREEN}Deleting KEY $keyid from $OLDKEYFILE${NC}"
-          gpg --no-default-keyring --keyring=$OLDKEYFILE --batch --yes --delete-keys $keyid
-      done
-   fi
+if [ -f "$OLDKEYFILE" ]; then
+    remove_expired_from_keyring "$OLDKEYFILE"
 fi
 
-for KEYPATH in $KEYPATHS; do
-    if [ -d $KEYPATH ] && [ "$(ls -A $KEYPATH)" ]; then
-       for keyfile in $(find $KEYPATH/* -not -name "*~"); do
-           file --mime "$keyfile" | grep -qi "charset=binary"
-           if [ $? -eq 0 ]; then
-              LC_ALL=C gpg --no-default-keyring --keyring=$keyfile --list-keys | grep -E pub.*expired -A 1 > /tmp/expiredkeys
-
-              if [ -s /tmp/expiredkeys ]; then
-                 for keyid in $(grep -E [[:xdigit:]]{40} /tmp/expiredkeys | sed 's/^ *//; s/ *$//; /^$/d; /^\s*$/d; s/^\t*//; s/\t*$//;'); do
-                        echo -e "${GREEN}Deleting KEY $keyid from $keyfile${NC}"
-                        gpg --no-default-keyring --keyring=$keyfile --batch --yes --delete-keys $keyid
-                 done
-             fi
-           fi
-       done
-    fi
+for KEYPATH in "${KEYPATHS[@]}"; do
+    [ -d "$KEYPATH" ] || continue
+    while IFS= read -r -d '' keyfile; do
+        if is_binary_keyring "$keyfile"; then
+            remove_expired_from_keyring "$keyfile"
+        fi
+    done < <(find -L "$KEYPATH" -maxdepth 1 -type f -not -name "*~" -print0)
 done
+
+exit 0
 

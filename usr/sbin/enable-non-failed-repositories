@@ -15,7 +15,7 @@ if (( $EUID != 0 )); then
 fi
 
 for file in /etc/apt/sources.list.d/*.disabled; do
-    [ -f $file ] && mv -f "$file" "${file%%.disabled}"
+    [ -f "$file" ] && mv -f -- "$file" "${file%%.disabled}"
 done
 
 /usr/sbin/disable-failed-repositories
