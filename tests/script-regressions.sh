@@ -778,6 +778,42 @@ test_softwareupdate_lock_is_mutually_exclusive_and_persistent() {
     check_lock_mutual_exclusion softwareupdate softwareupdate '^lockfile='
 }
 
+test_softwareupdate_does_not_kill_unrelated_stopped_processes() {
+    setup_case
+    sed -e 's/if (( \$EUID != 0 )); then/if false; then/' \
+        -e '/^TIMEOUT_FOR_DPKG_OR_APT="3m"$/,$d' \
+        "$PROJECT_ROOT/usr/sbin/softwareupdate" > "$CASE/softwareupdate-functions.sh"
+    source "$CASE/softwareupdate-functions.sh"
+    WORK_DIR="$CASE/work"
+    TIMEOUT_FOR_DPKG_OR_APT='3m'
+    LC_ALL=C
+    CALL_LOG="$CASE/kill.log"
+    export CALL_LOG
+    wait_while_locked() { :; }
+    unlock_dpkg() { :; }
+    restore_ldconfig() { :; }
+    install_shim_if_uefi() { :; }
+    reinstall_broken_dpkg() { :; }
+    dpkg() { return 0; }
+    apt-get() { return 0; }
+    pgrep() { return 1; }
+    ps() {
+        if [ "${1:-}" = 'auwx' ]; then
+            printf '%s\n' 'USER PID %CPU %MEM VSZ RSS TTY STAT START TIME COMMAND'
+            printf '%s\n' 'alice 101 0.0 0.0 100 100 ? T 10:00 0:00 sleep 100'
+            printf '%s\n' 'root 202 0.0 0.0 100 100 ? T 10:00 0:00 bash'
+        else
+            command ps "$@"
+        fi
+    }
+    kill() {
+        printf 'kill %s\n' "$*" >> "$CALL_LOG"
+    }
+    solveapterrors >/dev/null 2>&1
+    [ ! -e "$CALL_LOG" ]
+    ! grep -q 'sudo apt-get install --reinstall' "$PROJECT_ROOT/usr/sbin/softwareupdate"
+}
+
 run_test 'pkgsync remove preserves paths and exact packages' test_pkgsync_remove_preserves_paths_and_exact_packages
 run_test 'pkgsync merge preserves paths' test_pkgsync_merge_preserves_paths
 run_test 'pkgsync restores only its own repository changes' test_pkgsync_restores_only_own_repository_changes
@@ -800,6 +836,7 @@ run_test 'migrate nvidia preserves modprobe paths' test_migrate_nvidia_preserves
 run_test 'kernel count arguments are positive integers' test_kernel_count_arguments_are_positive_integers
 run_test 'select next kernel tracks brace depth' test_select_next_kernel_tracks_brace_depth
 run_test 'softwareupdate unlock uses elapsed seconds' test_softwareupdate_unlock_uses_elapsed_seconds
+run_test 'softwareupdate does not kill unrelated stopped processes' test_softwareupdate_does_not_kill_unrelated_stopped_processes
 run_test 'pkgsync stat failure is not masked' test_pkgsync_stat_failure_is_not_masked
 run_test 'softwareupdate stat failure is not masked' test_softwareupdate_stat_failure_is_not_masked
 run_test 'restore ldconfig strips epoch and uses HTTPS' test_restore_ldconfig_strips_epoch_and_uses_https

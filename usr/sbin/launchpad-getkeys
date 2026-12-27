@@ -288,9 +288,6 @@ convert_list_entries() {
         {
             line = $0
             if (line !~ /^[ \t]*deb(-src)?[ \t]/) { print line > listout; next }
-            # Guardar copia comentada de la línea original
-            print "# launchpad-getkeys (deb822): " line > listout
-
             n = split(line, tok, /[ \t]+/)
             i = 2
             delete opt
@@ -306,6 +303,7 @@ convert_list_entries() {
             comps = ""
             for (j = i+2; j <= n; j++) comps = (comps == "" ? tok[j] : comps " " tok[j])
             if (!ismatch(uri)) { print line > listout; next }
+            print "# launchpad-getkeys (deb822): " line > listout
 
             types = (tok[1] == "deb-src") ? "deb-src" : "deb"
             arch = ""; trusted = ""
@@ -338,6 +336,7 @@ convert_list_entries() {
         rm -f "$tmp_list"
     fi
     rm -f "$tmp_out"
+    return "$rc"
 }
 
 # Referencia el keyring descargado en los archivos de fuentes:
@@ -960,16 +959,19 @@ remove_empty_list_files() {
     local f
     for f in "$SOURCES_LIST_D"/*.list; do
         [ -f "$f" ] || continue
-        if ! grep -Eq '^[[:space:]]*deb(-src)?[[:space:]]' "$f"; then
+        if ! grep -Eq '^[[:space:]]*deb(-src)?[[:space:]]' "$f" && \
+            grep -qF '# launchpad-getkeys (deb822): ' "$f"; then
             echo -e "${CYAN}Removing $f (all entries converted to deb822)${NC}"
             rm -f "$f"
         fi
     done
 }
 
-function download_key_from_known_sources() {
+download_key_from_known_sources() (
+    set -o pipefail
     local keyid="$1"
     local target="$2"
+    local rc
 
     # For testing purposes only
     # echo -e "${CYAN}Trying to download key ${keyid} from known sources...${NC}"
@@ -1032,7 +1034,18 @@ function download_key_from_known_sources() {
         *)  return 1
             ;;
     esac
-}
+    rc=$?
+    if [ "$rc" -eq 0 ] && {
+        [ ! -s "$target" ] ||
+        ! gpg --no-default-keyring --keyring "$target" --list-keys >/dev/null 2>&1
+    }; then
+        rc=1
+    fi
+    if [ "$rc" -ne 0 ]; then
+        rm -f -- "$target"
+    fi
+    return "$rc"
+)
 
 # Initial checks
 if [[ $(whoami) != root ]]; then
@@ -1047,7 +1060,7 @@ PURGE_ONLY="no"
 
 [ -s /etc/default/launchpad-getkeys ] && . /etc/default/launchpad-getkeys
 
-while getopts "k:p:rchmPfh" opt; do
+while getopts "k:p:rchmPh" opt; do
     case "$opt" in
         k ) KEYSERVER="$OPTARG" ;;
         p ) PROXY="$OPTARG" ;;
@@ -1055,7 +1068,6 @@ while getopts "k:p:rchmPfh" opt; do
         c ) PROACTIVE_CONVERT="yes" ;;
         m ) MIGRATE_TRUSTED="yes" ;;
         P ) PURGE_ONLY="yes" ;;
-        f ) FORCE_UPDATE=1 ;;
         h ) HELP ;;
         \? ) echo -e "${RED}Error: invalid option -$OPTARG${NC}" >&2; exit 1 ;;
     esac

@@ -5,6 +5,14 @@ pkgsync (3.28-1) ubuntu; urgency=medium
     instead of being managed as a dpkg conffile; local modifications
     from previous versions are preserved as .dpkg-bak
   * tests: cover sudoers migration, reinstallation and purge
+  * maintainer scripts: preserve user data and service state on upgrade;
+    remove user, home and generated configuration only on purge
+  * postinst: set the password only on user creation, remove only the
+    legacy sudoers rule and tolerate non-running systemd
+  * package: declare adduser, file, gpgv and wget dependencies
+  * softwareupdate: avoid killing unrelated stopped processes
+  * launchpad-getkeys: preserve unrelated source entries, propagate
+    download failures and remove the unused force option
 
  -- Esteban M. Navas Martín <algodelinux@gmail.com>  Sun, 27 Dec 2026 23:28:58 +0000
 
