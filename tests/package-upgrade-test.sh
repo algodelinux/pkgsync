@@ -6,13 +6,16 @@ if [ "${PKGSYNC_PACKAGE_TEST_ALLOW_DESTRUCTIVE:-}" != "1" ]; then
     exit 2
 fi
 
-if [ "$(id -u)" -ne 0 ]; then
-    exec sudo env PKGSYNC_PACKAGE_TEST_ALLOW_DESTRUCTIVE=1 bash "$0" "$@"
-fi
-
 if [ "$#" -ne 2 ]; then
     echo 'Usage: tests/package-upgrade-test.sh BASE_DEB_DIR NEW_DEB_DIR' >&2
     exit 2
+fi
+
+BASE_DIR=$(cd "$1" && pwd)
+NEW_DIR=$(cd "$2" && pwd)
+
+if [ "$(id -u)" -ne 0 ]; then
+    exec sudo env PKGSYNC_PACKAGE_TEST_ALLOW_DESTRUCTIVE=1 bash "$0" "$BASE_DIR" "$NEW_DIR"
 fi
 
 fail() {
@@ -20,8 +23,8 @@ fail() {
     exit 1
 }
 
-mapfile -t base_debs < <(find "$1" -maxdepth 1 -type f -name '*.deb' -print)
-mapfile -t new_debs < <(find "$2" -maxdepth 1 -type f -name '*.deb' -print)
+mapfile -t base_debs < <(find "$BASE_DIR" -maxdepth 1 -type f -name '*.deb' -print)
+mapfile -t new_debs < <(find "$NEW_DIR" -maxdepth 1 -type f -name '*.deb' -print)
 [ "${#base_debs[@]}" -eq 1 ] || fail 'Expected exactly one base package'
 [ "${#new_debs[@]}" -eq 1 ] || fail 'Expected exactly one new package'
 BASE_DEB=${base_debs[0]}

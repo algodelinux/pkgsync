@@ -90,6 +90,9 @@ jobs:
     name: Build paquete ${{ matrix.release }}
     runs-on: ${{ matrix.runs-on }}
     container: ${{ matrix.container }}
+    defaults:
+      run:
+        shell: bash
     strategy:
       fail-fast: false
       matrix:
@@ -133,6 +136,7 @@ jobs:
 
       - name: Construir el paquete base desde master
         run: |
+          cd "$GITHUB_WORKSPACE"
           base_dir="$RUNNER_TEMP/pkgsync-base"
           git fetch origin master
           git worktree add --detach "$base_dir" FETCH_HEAD
