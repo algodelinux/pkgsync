@@ -28,7 +28,14 @@ setup_case() {
     mkdir -p "$MOCK_BIN" "$PACKAGE_ROOT/etc/sudoers.d" "$PACKAGE_ROOT/usr/share/pkgsync/sudoers.d"
     cp "$TEMPLATE" "$PACKAGE_ROOT/etc/sudoers.d/pkgsync"
     cp "$TEMPLATE" "$PACKAGE_ROOT/usr/share/pkgsync/sudoers.d/pkgsync"
-    touch "$CASE/user-exists"
+    printf 'pkgsync:x:999:999:pkgsync:/var/home/pkgsync:/bin/bash\n' > "$CASE/passwd"
+    printf 'pkgsync:encrypted-password:19000:0:99999:7:::\n' > "$CASE/shadow"
+    printf 'pkgsync:x:999:\n' > "$CASE/group"
+    printf 'pkgsync:::\n' > "$CASE/gshadow"
+    local file
+    for file in passwd shadow group gshadow; do
+        cp "$CASE/$file" "$PACKAGE_ROOT/etc/$file"
+    done
     export CALL_LOG="$CASE/commands.log"
     : > "$CALL_LOG"
 
@@ -62,14 +69,14 @@ EOF
 #!/bin/bash
 case "\${1:-}" in
     -u)
-        if [ -f "$CASE/user-exists" ]; then
+        if grep -q '^pkgsync:' "$PACKAGE_ROOT/etc/passwd"; then
             printf '999\n'
             exit 0
         fi
         exit 1
         ;;
     -nG)
-        if [ -f "$CASE/user-exists" ]; then
+        if grep -q '^pkgsync:' "$PACKAGE_ROOT/etc/passwd"; then
             printf 'pkgsync\n'
             exit 0
         fi
@@ -82,7 +89,19 @@ EOF
     cat > "$MOCK_BIN/adduser" <<EOF
 #!/bin/bash
 printf 'adduser %s\n' "\$*" >> "\$CALL_LOG"
-touch "$CASE/user-exists"
+if ! grep -q '^pkgsync:' "$PACKAGE_ROOT/etc/passwd"; then
+    for file in passwd shadow group gshadow; do
+        cat "$CASE/\$file" >> "$PACKAGE_ROOT/etc/\$file"
+    done
+fi
+EOF
+
+    cat > "$MOCK_BIN/getent" <<EOF
+#!/bin/bash
+case "\${1:-}" in
+    passwd|shadow|group|gshadow) cat "$CASE/\$1" ;;
+    *) exit 1 ;;
+esac
 EOF
 
     local command
@@ -134,6 +153,7 @@ EOF
             -e "s|/usr/share/pkgsync|$PACKAGE_ROOT/usr/share/pkgsync|g" \
             -e "s|/var/log/pkgsync|$PACKAGE_ROOT/var/log/pkgsync|g" \
             -e "s|/var/home/pkgsync|$PACKAGE_ROOT/var/home/pkgsync|g" \
+            -e "s|/var/lib/pkgsync-upgrade|$PACKAGE_ROOT/var/lib/pkgsync-upgrade|g" \
             -e "s|/bin/systemctl|$PACKAGE_ROOT/bin/systemctl|g" \
             -e "s|/run/systemd/system|$PACKAGE_ROOT/run/systemd/system|g" \
             -e "s|#DEBHELPER#|dpkg-maintscript-helper $MAINTSCRIPT -- \"\$@\"|" \
@@ -238,7 +258,11 @@ test_upgrade_restarts_enabled_service_without_reenabling() {
 
 test_password_is_only_set_on_user_creation() {
     setup_case
-    rm -f "$CASE/user-exists" "$CASE/systemd-state"
+    local file
+    for file in passwd shadow group gshadow; do
+        sed -i '/^pkgsync:/d' "$PACKAGE_ROOT/etc/$file"
+    done
+    rm -f "$CASE/systemd-state"
     run_maintainer_script postinst configure ''
     [ "$(grep -c '^chpasswd ' "$CALL_LOG")" -eq 1 ]
     run_maintainer_script postinst configure 3.28-1
@@ -292,6 +316,37 @@ test_remove_preserves_data_and_purge_removes_it() {
     grep -q '^deb-systemd-helper purge getty@tty12.service' "$CALL_LOG"
 }
 
+test_legacy_upgrade_restores_backup() {
+    setup_case
+    mkdir -p "$PACKAGE_ROOT/var/home/pkgsync" \
+        "$PACKAGE_ROOT/etc/systemd/system/getty.target.wants" \
+        "$PACKAGE_ROOT/etc/apt/apt.conf.d" \
+        "$PACKAGE_ROOT/run/systemd/system"
+    printf 'datos\n' > "$PACKAGE_ROOT/var/home/pkgsync/sentinel"
+    printf 'keep=1\n' > "$PACKAGE_ROOT/etc/apt/apt.conf.d/99kernel-count"
+    ln -s /lib/systemd/system/getty@tty12.service \
+        "$PACKAGE_ROOT/etc/systemd/system/getty.target.wants/getty@tty12.service"
+    touch "$CASE/systemd-enabled"
+    run_maintainer_script preinst upgrade 3.28
+    [ -f "$PACKAGE_ROOT/var/lib/pkgsync-upgrade/home/sentinel" ]
+    [ -L "$PACKAGE_ROOT/var/lib/pkgsync-upgrade/links/getty.target.wants/getty@tty12.service" ]
+    local file
+    for file in passwd shadow group gshadow; do
+        sed -i '/^pkgsync:/d' "$PACKAGE_ROOT/etc/$file"
+    done
+    rm -rf "$PACKAGE_ROOT/var/home/pkgsync"
+    rm -f "$PACKAGE_ROOT/etc/systemd/system/getty.target.wants/getty@tty12.service" \
+        "$PACKAGE_ROOT/etc/apt/apt.conf.d/99kernel-count"
+    run_maintainer_script postinst configure 3.28
+    [ -f "$PACKAGE_ROOT/var/home/pkgsync/sentinel" ]
+    [ -L "$PACKAGE_ROOT/etc/systemd/system/getty.target.wants/getty@tty12.service" ]
+    [ -f "$PACKAGE_ROOT/etc/apt/apt.conf.d/99kernel-count" ]
+    grep -q '^pkgsync:encrypted-password:' "$PACKAGE_ROOT/etc/shadow"
+    ! grep -q '^chpasswd ' "$CALL_LOG"
+    grep -q '^deb-systemd-helper enable getty@tty12.service' "$CALL_LOG"
+    [ ! -e "$PACKAGE_ROOT/var/lib/pkgsync-upgrade" ]
+}
+
 run_test 'package installs sudoers template outside conffile paths' test_package_layout
 run_test 'upgrade preserves modified sudoers as dpkg-bak' test_upgrade_preserves_modified_sudoers
 run_test 'upgrade replaces unmodified sudoers without backup' test_upgrade_replaces_unmodified_sudoers
@@ -303,6 +358,7 @@ run_test 'password is only set on user creation' test_password_is_only_set_on_us
 run_test 'sudoers cleanup only removes legacy rule' test_sudoers_cleanup_only_removes_legacy_rule
 run_test 'postinst tolerates non-running systemd' test_postinst_tolerates_non_running_systemd
 run_test 'remove preserves data and purge removes it' test_remove_preserves_data_and_purge_removes_it
+run_test 'legacy upgrade restores account home and service links' test_legacy_upgrade_restores_backup
 
 printf '%d tests, %d failures\n' "$TESTS" "$FAILURES"
 [ "$FAILURES" -eq 0 ]

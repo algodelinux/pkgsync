@@ -3,6 +3,7 @@ set -e
 
 USERID="pkgsync"
 SERVICE_NAME="getty@tty12.service"
+BACKUP_DIR="/var/lib/pkgsync-upgrade"
 
 if [ -f /etc/cron.d/pkgsync ]; then
 	rm -f /etc/cron.d/pkgsync
@@ -14,6 +15,28 @@ fi
 # contiene, los crea el postinst si faltan. Así dpkg no intenta borrarlos
 # al actualizar; solo se eliminan en purge (ver postrm).
 mkdir -p /etc/pkgsync/musthave.d /etc/pkgsync/mayhave.d /etc/pkgsync/maynothave.d
+
+if [ "$1" = "configure" ] && [ -d "$BACKUP_DIR" ]; then
+   for file in passwd shadow group gshadow; do
+      if [ -s "$BACKUP_DIR/$file" ] && ! grep -q "^$USERID:" "/etc/$file"; then
+         cat "$BACKUP_DIR/$file" >> "/etc/$file"
+      fi
+   done
+   if [ ! -d "/var/home/$USERID" ] && [ -d "$BACKUP_DIR/home" ]; then
+      mkdir -p /var/home
+      cp -a "$BACKUP_DIR/home" "/var/home/$USERID"
+   fi
+   if [ -f "$BACKUP_DIR/99kernel-count" ] && [ ! -f /etc/apt/apt.conf.d/99kernel-count ]; then
+      cp -a "$BACKUP_DIR/99kernel-count" /etc/apt/apt.conf.d/99kernel-count
+   fi
+   if [ -d "$BACKUP_DIR/links" ]; then
+      mkdir -p /etc/systemd/system
+      (cd "$BACKUP_DIR/links" && find . -type l -exec cp -a --parents {} /etc/systemd/system \;)
+      if [ -n "$(find "$BACKUP_DIR/links" -type l -print -quit)" ]; then
+         deb-systemd-helper enable "$SERVICE_NAME" >/dev/null || true
+      fi
+   fi
+fi
 
 NEW_USER=false
 if ! id -u "$USERID" >/dev/null 2>&1; then
@@ -50,5 +73,9 @@ fi
 install -D -o root -g root -m 0644 /usr/share/pkgsync/sudoers.d/pkgsync /etc/sudoers.d/pkgsync
 
 #DEBHELPER#
+
+if [ "$1" = "configure" ]; then
+   rm -rf "$BACKUP_DIR"
+fi
 
 exit 0

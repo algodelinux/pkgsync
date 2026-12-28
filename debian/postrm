@@ -18,6 +18,7 @@ case "$1" in
          rm -rf "/var/home/pkgsync"
       fi
       rm -f /etc/apt/apt.conf.d/99kernel-count
+      rm -rf /var/lib/pkgsync-upgrade
       deb-systemd-helper purge "$SERVICE_NAME" >/dev/null || true
       ;;
 esac
