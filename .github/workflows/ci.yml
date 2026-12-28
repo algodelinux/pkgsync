@@ -110,13 +110,13 @@ jobs:
             runs-on: ubuntu-latest
             container: debian:bookworm
     steps:
-      - uses: actions/checkout@v4
-
       - name: Instalar dependencias de build
         run: |
           if [ "$(id -u)" -eq 0 ]; then SUDO=""; else SUDO="sudo"; fi
           $SUDO apt-get update -qq
-          $SUDO apt-get install -y -qq devscripts debhelper build-essential
+          $SUDO apt-get install -y -qq devscripts debhelper build-essential git
+
+      - uses: actions/checkout@v4
 
       - name: Fijar versión 3.28-1~${{ matrix.release }} en debian/changelog
         run: |
