@@ -134,12 +134,13 @@ jobs:
           cp ../*.deb dist/
           ls -lh dist/
 
-      - name: Construir el paquete base desde master
+      - name: Construir el paquete base legacy
+        if: github.event_name == 'pull_request'
         run: |
           cd "$GITHUB_WORKSPACE"
           base_dir="$RUNNER_TEMP/pkgsync-base"
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          git fetch origin master
+          git fetch origin 7e7606d81d88a080133835d5d0ba81ecff5bcd67
           git worktree add --detach "$base_dir" FETCH_HEAD
           sed -i "1s/^pkgsync (3.28) ubuntu;/pkgsync (3.28~${{ matrix.release }}1) ${{ matrix.release }};/" "$base_dir/debian/changelog"
           head -1 "$base_dir/debian/changelog" | grep -F "pkgsync (3.28~${{ matrix.release }}1) ${{ matrix.release }};"
@@ -153,6 +154,7 @@ jobs:
           ls -lh "$RUNNER_TEMP/base-debs/"
 
       - name: Probar actualización, reinstalación, remove y purge
+        if: github.event_name == 'pull_request'
         env:
           PKGSYNC_PACKAGE_TEST_ALLOW_DESTRUCTIVE: "1"
         run: tests/package-upgrade-test.sh "$RUNNER_TEMP/base-debs" dist
