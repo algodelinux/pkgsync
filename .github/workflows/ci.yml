@@ -122,6 +122,7 @@ jobs:
 
       - name: Construir el paquete
         run: |
+          set -o pipefail
           debuild -us -uc -b 2>&1 | tail -30
 
       - name: Listar artefactos generados
@@ -129,6 +130,27 @@ jobs:
           mkdir -p dist
           cp ../*.deb dist/
           ls -lh dist/
+
+      - name: Construir el paquete base desde master
+        run: |
+          base_dir="$RUNNER_TEMP/pkgsync-base"
+          git fetch origin master
+          git worktree add --detach "$base_dir" FETCH_HEAD
+          sed -i "1s/^pkgsync (3.28) ubuntu;/pkgsync (3.28~${{ matrix.release }}1) ${{ matrix.release }};/" "$base_dir/debian/changelog"
+          head -1 "$base_dir/debian/changelog" | grep -F "pkgsync (3.28~${{ matrix.release }}1) ${{ matrix.release }};"
+          (
+            cd "$base_dir"
+            set -o pipefail
+            debuild -us -uc -b 2>&1 | tail -30
+          )
+          mkdir -p "$RUNNER_TEMP/base-debs"
+          cp "$RUNNER_TEMP"/*.deb "$RUNNER_TEMP/base-debs/"
+          ls -lh "$RUNNER_TEMP/base-debs/"
+
+      - name: Probar actualización, reinstalación, remove y purge
+        env:
+          PKGSYNC_PACKAGE_TEST_ALLOW_DESTRUCTIVE: "1"
+        run: tests/package-upgrade-test.sh "$RUNNER_TEMP/base-debs" dist
 
       - name: Subir artefacto del paquete
         uses: actions/upload-artifact@v4
