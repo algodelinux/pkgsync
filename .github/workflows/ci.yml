@@ -138,6 +138,7 @@ jobs:
         run: |
           cd "$GITHUB_WORKSPACE"
           base_dir="$RUNNER_TEMP/pkgsync-base"
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git fetch origin master
           git worktree add --detach "$base_dir" FETCH_HEAD
           sed -i "1s/^pkgsync (3.28) ubuntu;/pkgsync (3.28~${{ matrix.release }}1) ${{ matrix.release }};/" "$base_dir/debian/changelog"
