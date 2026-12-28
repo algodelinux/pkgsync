@@ -1,3 +1,25 @@
+pkgsync (3.28-1) ubuntu; urgency=medium
+
+  * Force replacement of /etc/sudoers.d/pkgsync on every package
+    configuration. The file is now generated from /usr/share/pkgsync
+    instead of being managed as a dpkg conffile; local modifications
+    from previous versions are preserved as .dpkg-bak
+  * tests: cover sudoers migration, reinstallation and purge
+  * maintainer scripts: preserve user data and service state on upgrade;
+    remove user, home and generated configuration only on purge
+  * preinst/postinst: back up and restore account data, home and service
+    links when upgrading from versions with a destructive legacy postrm
+  * tests: build the master package and exercise real upgrade, reinstall,
+    remove and purge operations in CI
+  * postinst: set the password only on user creation, remove only the
+    legacy sudoers rule and tolerate non-running systemd
+  * package: declare adduser, file, gpgv and wget dependencies
+  * softwareupdate: avoid killing unrelated stopped processes
+  * launchpad-getkeys: preserve unrelated source entries, propagate
+    download failures and remove the unused force option
+
+ -- Esteban M. Navas Martín <algodelinux@gmail.com>  Sun, 27 Dec 2026 23:28:58 +0000
+
 pkgsync (3.28) ubuntu; urgency=medium
 
   * scripts: preserve paths with spaces, use exact package matching and

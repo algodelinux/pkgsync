@@ -214,7 +214,7 @@ reinstall_broken_dpkg() {
 
     echo "Reinstalando paquetes automáticamente..."
     check_apt_update
-    sudo apt-get install --reinstall -y "${BROKEN_PACKAGES[@]}"
+    apt-get install --reinstall -y "${BROKEN_PACKAGES[@]}"
     echo "Reinstalación completada."
 }
 
@@ -446,10 +446,6 @@ solveapterrors() {
      "d")  AFTER_TIMEOUT=$((TIMEOUT_NUMBER * 86400))
            ;;
   esac
-
-  # Matamos procesos detenidos
-  stopped_processes=$(ps auwx | awk 'NR>1 && $8 ~ "T" {print $2}')
-  if [ "$stopped_processes" ]; then kill -9 $stopped_processes; fi
 
   # Buscamos procesos dpkg/apt detenidos más de 5 minutos
   unlock_dpkg 5

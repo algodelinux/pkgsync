@@ -56,6 +56,7 @@ setup_case() {
     list_unprotected_repos() { :; }
     find_keyring_for_repo() { return 1; }
     unset -f gpg 2>/dev/null || true
+    unset -f wget 2>/dev/null || true
 }
 
 test_protected_duplicate_kept() {
@@ -215,6 +216,71 @@ EOF
         [ "$(grep -cF "Signed-By: $new" "$SOURCES_LIST_D/test.sources")" -eq 2 ]
 }
 
+test_conversion_preserves_unrelated_entries() {
+    setup_case
+    local list="$SOURCES_LIST_D/mixed.list"
+    cat > "$list" <<'EOF'
+deb https://a.example stable main
+deb https://b.example stable main
+deb https://c.example stable main
+EOF
+    convert_list_entries "$list" 'https://a.example' "$KEYRING_DIR/a.gpg" >/dev/null
+    convert_list_entries "$list" 'https://b.example' "$KEYRING_DIR/b.gpg" >/dev/null
+    [ "$(grep -c '^deb ' "$list")" -eq 1 ]
+    [ "$(grep -cF '# launchpad-getkeys (deb822): deb https://a.example' "$list")" -eq 1 ]
+    [ "$(grep -cF '# launchpad-getkeys (deb822): deb https://b.example' "$list")" -eq 1 ]
+    ! grep -qF '# launchpad-getkeys (deb822): deb https://c.example' "$list"
+    grep -qF 'deb https://c.example stable main' "$list"
+}
+
+test_conversion_without_match_preserves_file_and_returns_failure() {
+    setup_case
+    local list="$SOURCES_LIST_D/other.list"
+    printf 'deb https://c.example stable main\n' > "$list"
+    cp "$list" "$CASE/before.list"
+    if convert_list_entries "$list" 'https://a.example' "$KEYRING_DIR/a.gpg" >/dev/null; then
+        return 1
+    fi
+    cmp -s "$list" "$CASE/before.list"
+}
+
+test_remove_empty_lists_only_removes_converted_files() {
+    setup_case
+    printf '# deb https://disabled.example stable main\n' > "$SOURCES_LIST_D/disabled.list"
+    printf '# launchpad-getkeys (deb822): deb https://a.example stable main\n' > "$SOURCES_LIST_D/converted.list"
+    remove_empty_list_files >/dev/null
+    [ -f "$SOURCES_LIST_D/disabled.list" ]
+    [ ! -e "$SOURCES_LIST_D/converted.list" ]
+}
+
+test_known_source_download_failure_is_propagated() {
+    setup_case
+    local target="$CASE/missing.gpg"
+    wget() { return 1; }
+    if download_key_from_known_sources EB3E94ADBE1229CF "$target" >/dev/null 2>&1; then
+        unset -f wget
+        return 1
+    fi
+    unset -f wget
+    [ ! -e "$target" ]
+}
+
+test_known_source_download_validates_keyring() {
+    setup_case
+    local target="$CASE/microsoft.gpg" fpr
+    gpg --armor --export 'Test A' > "$CASE/microsoft.asc"
+    wget() { cat "$CASE/microsoft.asc"; }
+    download_key_from_known_sources EB3E94ADBE1229CF "$target" >/dev/null 2>&1
+    unset -f wget
+    fpr=$(keyring_fprs "$ROOT/A.gpg" | head -n 1)
+    keyring_fprs "$target" | grep -qxF "$fpr"
+}
+
+test_dead_force_option_is_removed() {
+    ! grep -q 'FORCE_UPDATE' "$PROJECT_ROOT/usr/sbin/launchpad-getkeys"
+    ! grep -q 'f ) FORCE_UPDATE' "$PROJECT_ROOT/usr/sbin/launchpad-getkeys"
+}
+
 run_test 'protected duplicate is kept' test_protected_duplicate_kept
 run_test 'unverifiable duplicate is kept' test_unverifiable_duplicate_kept
 run_test 'safe duplicate is removed' test_safe_duplicate_removed
@@ -223,6 +289,12 @@ run_test 'failed export preserves source, destination and references' test_faile
 run_test 'incomplete destination preserves source' test_incomplete_destination_preserves_source
 run_test 'successful migration is verified before removal' test_successful_migration_verified
 run_test 'Signed-By fingerprints and valid paths are preserved' test_signed_by_values_preserved
+run_test 'conversion preserves unrelated entries' test_conversion_preserves_unrelated_entries
+run_test 'conversion without match preserves file and returns failure' test_conversion_without_match_preserves_file_and_returns_failure
+run_test 'remove empty lists only removes converted files' test_remove_empty_lists_only_removes_converted_files
+run_test 'known source download failure is propagated' test_known_source_download_failure_is_propagated
+run_test 'known source download validates keyring' test_known_source_download_validates_keyring
+run_test 'dead force option is removed' test_dead_force_option_is_removed
 
 printf '%d tests, %d failures\n' "$TESTS" "$FAILURES"
 [ "$FAILURES" -eq 0 ]

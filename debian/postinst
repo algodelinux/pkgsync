@@ -3,6 +3,7 @@ set -e
 
 USERID="pkgsync"
 SERVICE_NAME="getty@tty12.service"
+BACKUP_DIR="/var/lib/pkgsync-upgrade"
 
 if [ -f /etc/cron.d/pkgsync ]; then
 	rm -f /etc/cron.d/pkgsync
@@ -15,33 +16,66 @@ fi
 # al actualizar; solo se eliminan en purge (ver postrm).
 mkdir -p /etc/pkgsync/musthave.d /etc/pkgsync/mayhave.d /etc/pkgsync/maynothave.d
 
-adduser --quiet --system --shell /bin/bash --home /var/home/pkgsync $USERID
-addgroup --quiet --system $USERID
-usermod -g $USERID $USERID
+if [ "$1" = "configure" ] && [ -d "$BACKUP_DIR" ]; then
+   for file in passwd shadow group gshadow; do
+      if [ -s "$BACKUP_DIR/$file" ] && ! grep -q "^$USERID:" "/etc/$file"; then
+         cat "$BACKUP_DIR/$file" >> "/etc/$file"
+      fi
+   done
+   if [ ! -d "/var/home/$USERID" ] && [ -d "$BACKUP_DIR/home" ]; then
+      mkdir -p /var/home
+      cp -a "$BACKUP_DIR/home" "/var/home/$USERID"
+   fi
+   if [ -f "$BACKUP_DIR/99kernel-count" ] && [ ! -f /etc/apt/apt.conf.d/99kernel-count ]; then
+      cp -a "$BACKUP_DIR/99kernel-count" /etc/apt/apt.conf.d/99kernel-count
+   fi
+   if [ -d "$BACKUP_DIR/links" ]; then
+      mkdir -p /etc/systemd/system
+      (cd "$BACKUP_DIR/links" && find . -type l -exec cp -a --parents {} /etc/systemd/system \;)
+      if [ -n "$(find "$BACKUP_DIR/links" -type l -print -quit)" ]; then
+         deb-systemd-helper enable "$SERVICE_NAME" >/dev/null || true
+      fi
+   fi
+fi
 
-# default password is username
-#echo "${USERID}:${USERID}" | chpasswd
-# modified to let short password
-echo "${USERID}:${USERID}" | chpasswd -c SHA256
+NEW_USER=false
+if ! id -u "$USERID" >/dev/null 2>&1; then
+   adduser --quiet --system --shell /bin/bash --home /var/home/pkgsync "$USERID"
+   NEW_USER=true
+fi
+addgroup --quiet --system "$USERID"
+usermod -g "$USERID" "$USERID"
+
+if [ "$NEW_USER" = true ]; then
+   echo "${USERID}:${USERID}" | chpasswd -c SHA256
+fi
 
 if id -nG "$USERID" | grep -qw "sudo"; then
   echo "El usuario $USERID es miembro del grupo sudo. Eliminándolo..."
   deluser "$USERID" sudo
 fi
 
-if [ -x /bin/systemctl ]; then
-   systemctl daemon-reload
-
-   if ! systemctl is-active --quiet "$SERVICE_NAME"; then
-      systemctl start "$SERVICE_NAME"
+if [ "$1" = "configure" ]; then
+   if [ -z "${2:-}" ] || deb-systemd-helper debian-installed "$SERVICE_NAME"; then
+      deb-systemd-helper enable "$SERVICE_NAME" >/dev/null || true
    fi
 
-   if ! systemctl is-enabled --quiet "$SERVICE_NAME"; then
-      systemctl enable "$SERVICE_NAME"
+   if [ -d /run/systemd/system ]; then
+      systemctl --system daemon-reload >/dev/null || true
+      if systemctl is-enabled --quiet "$SERVICE_NAME" || systemctl is-active --quiet "$SERVICE_NAME"; then
+         deb-systemd-invoke restart "$SERVICE_NAME" >/dev/null || true
+      fi
    fi
 fi
 
+[ -f /etc/sudoers ] && sed -i '/^pkgsync ALL=(ALL) NOPASSWD:\/usr\/local\/sbin\/pkgsync$/d' /etc/sudoers >/dev/null 2>&1
 
-[ -f /etc/sudoers ] && sed -i '/pkgsync.*/d' /etc/sudoers >/dev/null 2>&1
+install -D -o root -g root -m 0644 /usr/share/pkgsync/sudoers.d/pkgsync /etc/sudoers.d/pkgsync
+
+#DEBHELPER#
+
+if [ "$1" = "configure" ]; then
+   rm -rf "$BACKUP_DIR"
+fi
 
 exit 0

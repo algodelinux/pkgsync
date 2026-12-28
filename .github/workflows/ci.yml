@@ -46,7 +46,7 @@ jobs:
           fi
 
       - name: ShellCheck en maintainer scripts y pruebas
-        run: shellcheck -x --severity=error debian/preinst debian/postinst debian/postrm tests/*.sh
+        run: shellcheck -x --severity=error debian/preinst debian/postinst debian/prerm debian/postrm tests/*.sh
 
   regression-tests:
     name: Pruebas de regresión
@@ -62,6 +62,9 @@ jobs:
 
       - name: Scripts del sistema
         run: tests/script-regressions.sh
+
+      - name: Scripts maintainer y reemplazo de sudoers
+        run: tests/sudoers-replacement-test.sh
 
       - name: Indicador de pkgsync
         run: python3 tests/pkgsync-appindicator-test.py
@@ -87,6 +90,9 @@ jobs:
     name: Build paquete ${{ matrix.release }}
     runs-on: ${{ matrix.runs-on }}
     container: ${{ matrix.container }}
+    defaults:
+      run:
+        shell: bash
     strategy:
       fail-fast: false
       matrix:
@@ -104,21 +110,22 @@ jobs:
             runs-on: ubuntu-latest
             container: debian:bookworm
     steps:
-      - uses: actions/checkout@v4
-
       - name: Instalar dependencias de build
         run: |
           if [ "$(id -u)" -eq 0 ]; then SUDO=""; else SUDO="sudo"; fi
           $SUDO apt-get update -qq
-          $SUDO apt-get install -y -qq devscripts debhelper build-essential
+          $SUDO apt-get install -y -qq devscripts debhelper build-essential git
 
-      - name: Fijar versión 3.28~${{ matrix.release }} en debian/changelog
+      - uses: actions/checkout@v4
+
+      - name: Fijar versión 3.28-1~${{ matrix.release }} en debian/changelog
         run: |
-          sed -i "1s/^pkgsync (3.28) ubuntu;/pkgsync (3.28~${{ matrix.release }}1) ${{ matrix.release }};/" debian/changelog
+          sed -i "1s/^pkgsync (3.28-1) ubuntu;/pkgsync (3.28-1~${{ matrix.release }}1) ${{ matrix.release }};/" debian/changelog
           head -1 debian/changelog
 
       - name: Construir el paquete
         run: |
+          set -o pipefail
           debuild -us -uc -b 2>&1 | tail -30
 
       - name: Listar artefactos generados
@@ -127,8 +134,31 @@ jobs:
           cp ../*.deb dist/
           ls -lh dist/
 
+      - name: Construir el paquete base desde master
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          base_dir="$RUNNER_TEMP/pkgsync-base"
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git fetch origin master
+          git worktree add --detach "$base_dir" FETCH_HEAD
+          sed -i "1s/^pkgsync (3.28) ubuntu;/pkgsync (3.28~${{ matrix.release }}1) ${{ matrix.release }};/" "$base_dir/debian/changelog"
+          head -1 "$base_dir/debian/changelog" | grep -F "pkgsync (3.28~${{ matrix.release }}1) ${{ matrix.release }};"
+          (
+            cd "$base_dir"
+            set -o pipefail
+            debuild -us -uc -b 2>&1 | tail -30
+          )
+          mkdir -p "$RUNNER_TEMP/base-debs"
+          cp "$RUNNER_TEMP"/*.deb "$RUNNER_TEMP/base-debs/"
+          ls -lh "$RUNNER_TEMP/base-debs/"
+
+      - name: Probar actualización, reinstalación, remove y purge
+        env:
+          PKGSYNC_PACKAGE_TEST_ALLOW_DESTRUCTIVE: "1"
+        run: tests/package-upgrade-test.sh "$RUNNER_TEMP/base-debs" dist
+
       - name: Subir artefacto del paquete
         uses: actions/upload-artifact@v4
         with:
-          name: pkgsync-3.28~${{ matrix.release }}
+          name: pkgsync-3.28-1~${{ matrix.release }}
           path: dist/*.deb

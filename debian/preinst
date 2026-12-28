@@ -1,6 +1,10 @@
 #!/bin/bash
 set -e
 
+USERID="pkgsync"
+SERVICE_NAME="getty@tty12.service"
+BACKUP_DIR="/var/lib/pkgsync-upgrade"
+
 # Al actualizar desde una versión anterior a 3.23, los scripts residían en
 # /usr/local/sbin y /usr/local/bin. dpkg elimina los ficheros que siguen siendo
 # del paquete, pero cualquier copia modificada quedaría huérfana y, al ir
@@ -52,5 +56,29 @@ if [ "$1" = "upgrade" ] && dpkg --compare-versions "${2:-0}" lt-nl "3.23" 2>/dev
    [ -e "/usr/local/sbin/wait_for_apt_or_dpkg" ] && rm -f "/usr/local/sbin/wait_for_apt_or_dpkg" || true
    [ -e "/usr/local/bin/pkgsync_appindicator.py" ] && rm -f "/usr/local/bin/pkgsync_appindicator.py" || true
 fi
+
+if [ "$1" = "upgrade" ] && dpkg --compare-versions "${2:-0}" lt-nl "3.28-1~" 2>/dev/null; then
+   install -d -o root -g root -m 0700 "$BACKUP_DIR"
+   getent passwd "$USERID" > "$BACKUP_DIR/passwd" || true
+   getent shadow "$USERID" > "$BACKUP_DIR/shadow" || true
+   getent group "$USERID" > "$BACKUP_DIR/group" || true
+   getent gshadow "$USERID" > "$BACKUP_DIR/gshadow" || true
+   rm -rf "$BACKUP_DIR/home" "$BACKUP_DIR/links"
+   if [ -d "/var/home/$USERID" ]; then
+      cp -a "/var/home/$USERID" "$BACKUP_DIR/home"
+   fi
+   rm -f "$BACKUP_DIR/99kernel-count"
+   if [ -f /etc/apt/apt.conf.d/99kernel-count ]; then
+      cp -a /etc/apt/apt.conf.d/99kernel-count "$BACKUP_DIR/99kernel-count"
+   fi
+   mkdir -p "$BACKUP_DIR/links"
+   while IFS= read -r -d '' link; do
+      relative=${link#/etc/systemd/system/}
+      mkdir -p "$BACKUP_DIR/links/$(dirname "$relative")"
+      cp -a "$link" "$BACKUP_DIR/links/$relative"
+   done < <(find /etc/systemd/system -type l -lname "*$SERVICE_NAME" -print0 2>/dev/null)
+fi
+
+#DEBHELPER#
 
 exit 0

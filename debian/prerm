@@ -1,0 +1,12 @@
+#!/bin/bash
+set -e
+
+SERVICE_NAME="getty@tty12.service"
+
+if [ "$1" = "remove" ] && [ -d /run/systemd/system ]; then
+   deb-systemd-invoke stop "$SERVICE_NAME" >/dev/null || true
+fi
+
+#DEBHELPER#
+
+exit 0
