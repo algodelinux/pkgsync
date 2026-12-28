@@ -32,45 +32,35 @@ NEW_DEB=${new_debs[0]}
 BASE_VERSION=$(dpkg-deb -f "$BASE_DEB" Version)
 NEW_VERSION=$(dpkg-deb -f "$NEW_DEB" Version)
 WORK_DIR=$(mktemp -d /tmp/pkgsync-package-test.XXXXXX)
-SYSTEMCTL_MOCK=/usr/local/sbin/systemctl
-SYSTEMCTL_BACKUP="$WORK_DIR/systemctl.original"
-SYSTEMCTL_MOCK_INSTALLED=false
+MOCK_BIN="$WORK_DIR/bin"
+mkdir -p "$MOCK_BIN"
+APT_GET=(apt-get -o "DPkg::Path=$MOCK_BIN:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
 
 cleanup() {
     status=$?
-    apt-get purge -y pkgsync >/dev/null 2>&1 || true
-    if [ "$SYSTEMCTL_MOCK_INSTALLED" = true ]; then
-        rm -f "$SYSTEMCTL_MOCK"
-        if [ -e "$SYSTEMCTL_BACKUP" ] || [ -L "$SYSTEMCTL_BACKUP" ]; then
-            cp -a "$SYSTEMCTL_BACKUP" "$SYSTEMCTL_MOCK"
-        fi
-    fi
+    "${APT_GET[@]}" purge -y pkgsync >/dev/null 2>&1 || true
     rm -rf -- "$WORK_DIR"
     exit "$status"
 }
 trap cleanup EXIT
 
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
+"${APT_GET[@]}" update -qq
 if ! PATH="/usr/sbin:/usr/bin:/sbin:/bin" command -v systemctl >/dev/null 2>&1; then
-    apt-get install -y -qq systemd
+    "${APT_GET[@]}" install -y -qq systemd
 fi
 REAL_SYSTEMCTL=$(PATH="/usr/sbin:/usr/bin:/sbin:/bin" command -v systemctl)
-if [ -e "$SYSTEMCTL_MOCK" ] || [ -L "$SYSTEMCTL_MOCK" ]; then
-    cp -a "$SYSTEMCTL_MOCK" "$SYSTEMCTL_BACKUP"
-fi
-SYSTEMCTL_MOCK_INSTALLED=true
-cat > "$SYSTEMCTL_MOCK" <<EOF
+cat > "$MOCK_BIN/systemctl" <<EOF
 #!/bin/bash
 case " \$* " in
     *" daemon-reload "*|*" start "*|*" stop "*|*" restart "*) exit 0 ;;
     *) exec "$REAL_SYSTEMCTL" "\$@" ;;
 esac
 EOF
-chmod 755 "$SYSTEMCTL_MOCK"
-export PATH="/usr/local/sbin:$PATH"
+chmod 755 "$MOCK_BIN/systemctl"
+export PATH="$MOCK_BIN:$PATH"
 
-apt-get install -y "$BASE_DEB"
+"${APT_GET[@]}" install -y "$BASE_DEB"
 [ "$(dpkg-query -W -f='${Version}' pkgsync)" = "$BASE_VERSION" ] || fail 'Base package version mismatch'
 systemctl enable getty@tty12.service >/dev/null 2>&1 || true
 systemctl is-enabled --quiet getty@tty12.service || fail 'Could not enable the base service'
@@ -83,7 +73,7 @@ chown -R pkgsync:pkgsync /var/home/pkgsync
 echo 'pkgsync:CustomPass123!' | chpasswd
 SHADOW_BEFORE=$(getent shadow pkgsync)
 
-apt-get install -y "$NEW_DEB"
+"${APT_GET[@]}" install -y "$NEW_DEB"
 [ "$(dpkg-query -W -f='${Version}' pkgsync)" = "$NEW_VERSION" ] || fail 'Upgraded package version mismatch'
 cmp -s /etc/sudoers.d/pkgsync /usr/share/pkgsync/sudoers.d/pkgsync || fail 'New sudoers template was not installed'
 cmp -s /etc/sudoers.d/pkgsync.dpkg-bak "$WORK_DIR/sudoers.before" || fail 'Modified sudoers was not preserved as dpkg-bak'
@@ -102,7 +92,7 @@ fi
 
 printf 'remove-preserve\n' > /var/home/pkgsync/remove-sentinel
 chown pkgsync:pkgsync /var/home/pkgsync/remove-sentinel
-apt-get remove -y pkgsync
+"${APT_GET[@]}" remove -y pkgsync
 [ -f /var/home/pkgsync/remove-sentinel ] || fail 'Remove deleted user data'
 getent passwd pkgsync >/dev/null || fail 'Remove deleted the user'
 [ -f /etc/sudoers.d/pkgsync ] || fail 'Remove deleted the generated sudoers file'
@@ -110,7 +100,7 @@ if systemctl is-enabled --quiet getty@tty12.service; then
     fail 'Remove did not disable the service'
 fi
 
-apt-get purge -y pkgsync
+"${APT_GET[@]}" purge -y pkgsync
 if getent passwd pkgsync >/dev/null; then
     fail 'Purge did not remove the user'
 fi
