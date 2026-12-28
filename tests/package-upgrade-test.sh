@@ -32,12 +32,19 @@ NEW_DEB=${new_debs[0]}
 BASE_VERSION=$(dpkg-deb -f "$BASE_DEB" Version)
 NEW_VERSION=$(dpkg-deb -f "$NEW_DEB" Version)
 WORK_DIR=$(mktemp -d /tmp/pkgsync-package-test.XXXXXX)
-MOCK_BIN="$WORK_DIR/bin"
-mkdir -p "$MOCK_BIN"
+SYSTEMCTL_MOCK=/usr/local/sbin/systemctl
+SYSTEMCTL_BACKUP="$WORK_DIR/systemctl.original"
+SYSTEMCTL_MOCK_INSTALLED=false
 
 cleanup() {
     status=$?
     apt-get purge -y pkgsync >/dev/null 2>&1 || true
+    if [ "$SYSTEMCTL_MOCK_INSTALLED" = true ]; then
+        rm -f "$SYSTEMCTL_MOCK"
+        if [ -e "$SYSTEMCTL_BACKUP" ] || [ -L "$SYSTEMCTL_BACKUP" ]; then
+            cp -a "$SYSTEMCTL_BACKUP" "$SYSTEMCTL_MOCK"
+        fi
+    fi
     rm -rf -- "$WORK_DIR"
     exit "$status"
 }
@@ -45,19 +52,23 @@ trap cleanup EXIT
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-if ! command -v systemctl >/dev/null 2>&1; then
+if ! PATH="/usr/sbin:/usr/bin:/sbin:/bin" command -v systemctl >/dev/null 2>&1; then
     apt-get install -y -qq systemd
 fi
-REAL_SYSTEMCTL=$(command -v systemctl)
-cat > "$MOCK_BIN/systemctl" <<EOF
+REAL_SYSTEMCTL=$(PATH="/usr/sbin:/usr/bin:/sbin:/bin" command -v systemctl)
+if [ -e "$SYSTEMCTL_MOCK" ] || [ -L "$SYSTEMCTL_MOCK" ]; then
+    cp -a "$SYSTEMCTL_MOCK" "$SYSTEMCTL_BACKUP"
+fi
+SYSTEMCTL_MOCK_INSTALLED=true
+cat > "$SYSTEMCTL_MOCK" <<EOF
 #!/bin/bash
 case " \$* " in
     *" daemon-reload "*|*" start "*|*" stop "*|*" restart "*) exit 0 ;;
     *) exec "$REAL_SYSTEMCTL" "\$@" ;;
 esac
 EOF
-chmod 755 "$MOCK_BIN/systemctl"
-export PATH="$MOCK_BIN:$PATH"
+chmod 755 "$SYSTEMCTL_MOCK"
+export PATH="/usr/local/sbin:$PATH"
 
 apt-get install -y "$BASE_DEB"
 [ "$(dpkg-query -W -f='${Version}' pkgsync)" = "$BASE_VERSION" ] || fail 'Base package version mismatch'
