@@ -2,6 +2,10 @@
 
 Herramienta de sincronización de paquetes automatizada
 
+## 🖼️ Infografía
+
+![Infografía de pkgsync: tres listas de paquetes, combinación de configuraciones y sincronización automatizada en Debian y Ubuntu](docs/recursos/pkgsync-infografia.png)
+
 ## 📋 Descripción 
 
 pkgsync es una herramienta que permite mantener una uniformidad en el software de un conjunto de máquinas, garantizando que se instalen o desinstalen los paquetes especificados en tres tipos de listas:
