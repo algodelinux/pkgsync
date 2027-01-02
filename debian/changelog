@@ -1,3 +1,11 @@
+pkgsync (3.28-2) ubuntu; urgency=medium
+
+  * Software_Update.desktop: run softwareupdate with sudo
+  * package: new Debian revision 3.28-2 with distro-specific builds
+    for noble, jammy, trixie and bookworm
+
+ -- Esteban M. Navas Martín <algodelinux@gmail.com>  Sat, 02 Jan 2027 10:22:46 +0000
+
 pkgsync (3.28-1) ubuntu; urgency=medium
 
   * Force replacement of /etc/sudoers.d/pkgsync on every package
