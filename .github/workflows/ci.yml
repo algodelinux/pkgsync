@@ -118,9 +118,9 @@ jobs:
 
       - uses: actions/checkout@v4
 
-      - name: Fijar versión 3.28-2~${{ matrix.release }} en debian/changelog
+      - name: Fijar versión 3.29~${{ matrix.release }} en debian/changelog
         run: |
-          sed -i "1s/^pkgsync (3.28-2) ubuntu;/pkgsync (3.28-2~${{ matrix.release }}1) ${{ matrix.release }};/" debian/changelog
+          sed -i "1s/^pkgsync (3.29) ubuntu;/pkgsync (3.29~${{ matrix.release }}1) ${{ matrix.release }};/" debian/changelog
           head -1 debian/changelog
 
       - name: Construir el paquete
@@ -165,5 +165,5 @@ jobs:
       - name: Subir artefacto del paquete
         uses: actions/upload-artifact@v4
         with:
-          name: pkgsync-3.28-2~${{ matrix.release }}
+          name: pkgsync-3.29~${{ matrix.release }}
           path: dist/*.deb

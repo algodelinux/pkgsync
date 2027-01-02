@@ -26,7 +26,17 @@ Esto permite repartir responsabilidades: la administración de sistemas puede ma
 
 ## Automatizar no significa perder el control
 
-La ejecución puede realizarse de forma desatendida todos los días. Además, antes de aplicar cambios podemos lanzar:
+Desde **pkgsync 3.29**, la configuración distribuida en `/etc/default/pkgsync` establece estos valores:
+
+```bash
+ENABLE="no"
+LAUNCH_SINC_PUPPET="no"
+LAUNCHPAD_GETKEYS_PROXY=""
+```
+
+La ejecución automática está desactivada, no se lanza `sinc_puppet` y no se utiliza proxy. Para activar la ejecución desatendida, cambia `ENABLE` a `"yes"`; para una ejecución manual puntual puedes usar `pkgsync --force`.
+
+Antes de aplicar cambios podemos lanzar:
 
 ```bash
 pkgsync --simulate
@@ -59,7 +69,7 @@ No se trata de cambiar por cambiar. Se trata de **definir qué debe estar, qué 
 ## Notas de publicación (no forman parte del artículo)
 
 - **Formato:** texto preparado para una publicación en red; si se publica como artículo largo, conservar el título, el subtítulo y los encabezados.
-- **Imagen recomendada:** `pkgsync-infografia.png`, en formato vertical 1200 × 1500 px, legible en móvil.
+- **Imagen recomendada:** `pkgsync-infografia.png`, en formato vertical 1200 × 1810 px, legible en móvil.
 - **Publicación:** copiar el texto desde el gancho inicial hasta los hashtags; adjuntar la infografía y añadir el enlace al repositorio en el cuerpo o en el primer comentario, según la estrategia de alcance elegida.
-- **Accesibilidad:** incluir como texto alternativo: «Infografía de pkgsync: tres listas de paquetes, combinación de configuraciones y sincronización automatizada en Debian y Ubuntu».
+- **Accesibilidad:** incluir como texto alternativo: «Infografía de pkgsync 3.29: tres listas de paquetes, combinación de configuraciones, sincronización y valores por defecto en Debian y Ubuntu».
 - **Recomendación:** responder a los primeros comentarios y fijar una pregunta concreta para favorecer conversación, sin convertir la publicación en una lista excesiva de etiquetas.

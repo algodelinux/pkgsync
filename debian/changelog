@@ -1,3 +1,12 @@
+pkgsync (3.29) ubuntu; urgency=medium
+
+  * defaults: set ENABLE="no", LAUNCH_SINC_PUPPET="no" and
+    LAUNCHPAD_GETKEYS_PROXY="" in /etc/default/pkgsync
+  * documentation: update README, Debian manual, man page, article and infographic
+  * pkgsync: bump export VERSION to 3.29
+
+ -- Esteban M. Navas Martín <algodelinux@gmail.com>  Sat, 02 Jan 2027 11:58:44 +0000
+
 pkgsync (3.28-2) ubuntu; urgency=medium
 
   * Software_Update.desktop: run softwareupdate with sudo

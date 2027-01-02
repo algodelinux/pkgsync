@@ -6,9 +6,9 @@ thoroughly. :-)
 
 pkgsync is an automated tool to keep multiple Debian machines more or
 less in sync with regard to what packages are installed, primarily based
-on aptitude functionality. Every night (run from cron.daily), it scans
-the system for packages, making sure packages that are supposed to be
-installed are installed, and packages that shouldn't be installed are
+on aptitude functionality. When enabled, it can run every night (from
+cron.daily), scanning the system for packages and making sure packages
+that are supposed to be installed are installed, and packages that shouldn't be installed are
 removed. In addition, it does a full dist-upgrade; in other words, one
 could think of it as an `extended cron-apt'.
 
@@ -67,19 +67,27 @@ by:
 It's important when package management is shared and the files specified in the musthave, 
 mayhave and maynothave are incompatible with musthave.ies, mayhave.ies and maynothave.ies
 
-Sysadmin can disable pkgsync changing value in /etc/default/pkgsync:
+The distributed configuration disables pkgsync by default:
 
-       ENABLE="yes" (default option)
+       ENABLE="no" (default option)
 
-       by:
+Sysadmin can enable it changing the value in /etc/default/pkgsync:
 
-       ENABLE="no"
+       ENABLE="yes"
 
 I added an upgrade which I consider important: To give priority to the file maynothave. In
 this way, when a package is in maynothave files, It will be ignored at the musthave files.
 
 On the other hand, I have included a new option: -f or --force, which it lets to force the manual
 execution although the variable ENABLE="no"
+
+Since pkgsync 3.29, the distributed configuration also includes:
+
+       LAUNCH_SINC_PUPPET="no" (default option)
+       LAUNCHPAD_GETKEYS_PROXY="" (default option)
+
+Set LAUNCH_SINC_PUPPET="yes" to launch sinc_puppet before pkgsync. Set
+LAUNCHPAD_GETKEYS_PROXY to a proxy URL only when launchpad-getkeys needs one.
 
 See sections 2.1 and 2.2 for information on special pattern types.
 
