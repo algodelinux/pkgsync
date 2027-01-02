@@ -4,7 +4,7 @@ Herramienta de sincronización de paquetes automatizada
 
 ## 🖼️ Infografía
 
-![Infografía de pkgsync: tres listas de paquetes, combinación de configuraciones y sincronización automatizada en Debian y Ubuntu](docs/recursos/pkgsync-infografia.png)
+![Infografía de pkgsync 3.29: tres listas de paquetes, combinación de configuraciones, sincronización y valores por defecto en Debian y Ubuntu](docs/recursos/pkgsync-infografia.png)
 
 ## 📋 Descripción 
 
@@ -42,7 +42,7 @@ Para garantizar la instalación/desinstalación de los paquetes especificados, *
 
 Es **importante** destacar que los ficheros **maynothave** tienen prioridad sobre los **musthave**. De este modo, cuando se especifique un nombre de paquete en un fichero **maynothave**, pkgsync no lo instalará aunque se encuentre incluido dentro de alguno de los ficheros **musthave**.
 
-**pkgsync** se ejecuta, por defecto, de forma desatendida diariamente mediante **anacron** con el script **/etc/cron.daily/nightly-pkgsync**.
+**pkgsync** puede ejecutarse de forma desatendida diariamente mediante **anacron** con el script **/etc/cron.daily/nightly-pkgsync**. Desde la versión **3.29**, la configuración distribuida establece `ENABLE="no"`, por lo que esta ejecución automática está desactivada hasta que se cambie `ENABLE` a `"yes"`.
 
 El script **nightly-pkgsync** bloquea el apagado del equipo mientras se está realizando el pkgsync. Ésto es realmente importante porque evita que el usuario apague el equipo mientras pkgsync esté instalando/desinstalando paquetes.
 Para lograr el bloqueo, **nightly-pkgsync** comprueba que exista la herramienta **systemd-inhibit**, lo que significa que debe estar instalado systemd en el sistema.
@@ -62,11 +62,11 @@ IGNORE_MAYHAVE="no"
 IGNORE_MAYNOTHAVE="no"
 
 # Activar o desactivar pkgsync:
-#  ENABLE="yes": activa pkgsync (opción por defecto)
-#  ENABLE="no": desactiva pkgsync
+#  ENABLE="yes": activa pkgsync
+#  ENABLE="no": desactiva pkgsync (opción por defecto)
 #  ENABLE="onlyupgrade": no instala ni desinstala paquetes. Tan sólo actualiza los ya instalados
 #  Si no existe la variable ENABLE o no tiene valor, es equivalente al valor 'yes'.
-ENABLE="yes"
+ENABLE="no"
 
 # Eliminar kernels antiguos (por defecto deja los dos últimos)
 # PURGE_OLD_KERNELS="no": no elimina kernels antiguos (opción por defecto)
@@ -86,9 +86,9 @@ CLEAN="no"
 
 # Iniciar sinc_puppet antes de lanzar pkgsync para garantizar que los ficheros de pkgsync 
 # se encuentren actualizados
-# LAUNCH_SINC_PUPPET="no": no iniciar sinc_puppet antes de hacer pkgsync
-# LAUNCH_SINC_PUPPET="yes": iniciar sinc_puppet antes de hacer pkgsync (opción por defecto)
-LAUNCH_SINC_PUPPET="yes"
+# LAUNCH_SINC_PUPPET="no": no iniciar sinc_puppet antes de hacer pkgsync (opción por defecto)
+# LAUNCH_SINC_PUPPET="yes": iniciar sinc_puppet antes de hacer pkgsync
+LAUNCH_SINC_PUPPET="no"
 
 # Nombre o IP del servidor puppet
 # Si optamos por iniciar sinc_puppet antes de hacer pkgsync (LAUNCH_SINC_PUPPET="yes"), es 
@@ -119,9 +119,9 @@ AUTOMATIC_REBOOT_INTO_WINDOWS="no"
 LAUNCHPAD_GETKEYS="yes"
 
 # Es posible indicar un proxy a launchpad-getkeys para obtener las claves de repositorios
-# LAUNCHPAD_GETKEYS_PROXY="": no utilizar proxy
+# LAUNCHPAD_GETKEYS_PROXY="": no utilizar proxy (opción por defecto)
 # LAUNCHPAD_GETKEYS_PROXY="http://servidor:3128": utilizar un proxy específico
-LAUNCHPAD_GETKEYS_PROXY="http://servidor:3128"
+LAUNCHPAD_GETKEYS_PROXY=""
 
 # Es posible indicar a launchpad-getkeys que elimine claves públicas de repositorios caducadas
 # LAUNCHPAD_GETKEYS_REMOVE_EXPIRED_KEYS="yes": indicar a launchpad-getkeys que elimine claves públicas caducadas
@@ -171,11 +171,13 @@ ENSURE_ESSENTIAL="no"
 THRESHOLD_FOR_APT_UPDATE="900"
 ```
 
+> **Configuración distribuida desde 3.29:** `ENABLE="no"` desactiva la ejecución automática, `LAUNCH_SINC_PUPPET="no"` evita sincronizar con Puppet y `LAUNCHPAD_GETKEYS_PROXY=""` no utiliza proxy. Cambia `ENABLE` a `"yes"` para activar la ejecución desatendida o usa `pkgsync --force` para una ejecución manual puntual.
+
 ## 🚀 Opciones 
 Para consultar las opciones disponibles, podéis ejecutar **pkgsync** con el parámetro **-h**:
 
 ```
-pkgsync 3.01
+pkgsync 3.29
 Automated package synchronization tool
 
 Usage: pkgsync [OPTIONS]

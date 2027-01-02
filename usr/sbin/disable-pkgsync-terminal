@@ -12,7 +12,7 @@ if (( $EUID != 0 )); then
    exit 1
 fi
 
-if [ -f /lib/systemd/system/getty@tty12.service ]; then
+if [ -f /usr/lib/systemd/system/getty@tty12.service ]; then
    systemctl stop getty@tty12.service
    systemctl disable getty@tty12.service
    systemctl daemon-reload

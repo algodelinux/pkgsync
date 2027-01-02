@@ -814,6 +814,37 @@ test_softwareupdate_does_not_kill_unrelated_stopped_processes() {
     ! grep -q 'sudo apt-get install --reinstall' "$PROJECT_ROOT/usr/sbin/softwareupdate"
 }
 
+test_release_version_is_consistent() {
+    local version package_version
+    version=$(sed -n 's/^export VERSION=//p' "$PROJECT_ROOT/usr/sbin/pkgsync")
+    package_version=$(sed -n '1s/^pkgsync (\([^)]*\)).*/\1/p' "$PROJECT_ROOT/debian/changelog")
+    [ -n "$version" ]
+    [ "$version" = "$package_version" ]
+    grep -qF "pkgsync $version" "$PROJECT_ROOT/README.md"
+    grep -qF "pkgsync $version" "$PROJECT_ROOT/docs/recursos/pkgsync-articulo.md"
+    grep -qF "name: pkgsync-$version~" "$PROJECT_ROOT/.github/workflows/ci.yml"
+    gzip -dc "$PROJECT_ROOT/usr/share/man/man8/pkgsync.8.gz" | grep -qF "pkgsync $version"
+    grep -qF "CONFIGURACIÓN POR DEFECTO · $version" "$PROJECT_ROOT/docs/recursos/pkgsync-infografia.svg"
+}
+
+test_default_configuration_is_consistent() {
+    grep -qxF 'ENABLE="no"' "$PROJECT_ROOT/etc/default/pkgsync"
+    grep -qxF 'LAUNCH_SINC_PUPPET="no"' "$PROJECT_ROOT/etc/default/pkgsync"
+    grep -qxF 'LAUNCHPAD_GETKEYS_PROXY=""' "$PROJECT_ROOT/etc/default/pkgsync"
+    cmp -s "$PROJECT_ROOT/etc/default/pkgsync" "$PROJECT_ROOT/usr/share/doc/pkgsync/examples/etc/default/pkgsync"
+    local file
+    for file in "$PROJECT_ROOT/README.md" "$PROJECT_ROOT/usr/share/doc/pkgsync/README.Debian" "$PROJECT_ROOT/docs/recursos/pkgsync-articulo.md" "$PROJECT_ROOT/docs/recursos/pkgsync-infografia.svg"; do
+        grep -qF 'ENABLE="no"' "$file"
+        grep -qF 'LAUNCH_SINC_PUPPET="no"' "$file"
+        grep -qF 'LAUNCHPAD_GETKEYS_PROXY=""' "$file"
+    done
+    gzip -dc "$PROJECT_ROOT/usr/share/man/man8/pkgsync.8.gz" | grep -qF 'ENABLE="no"'
+    gzip -dc "$PROJECT_ROOT/usr/share/man/man8/pkgsync.8.gz" | grep -qF 'LAUNCH_SINC_PUPPET="no"'
+    gzip -dc "$PROJECT_ROOT/usr/share/man/man8/pkgsync.8.gz" | grep -qF 'LAUNCHPAD_GETKEYS_PROXY=""'
+}
+
+run_test 'release version is consistent across script, package, CI and docs' test_release_version_is_consistent
+run_test 'default configuration is consistent across package and docs' test_default_configuration_is_consistent
 run_test 'pkgsync remove preserves paths and exact packages' test_pkgsync_remove_preserves_paths_and_exact_packages
 run_test 'pkgsync merge preserves paths' test_pkgsync_merge_preserves_paths
 run_test 'pkgsync restores only its own repository changes' test_pkgsync_restores_only_own_repository_changes

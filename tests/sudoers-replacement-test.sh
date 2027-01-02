@@ -186,12 +186,15 @@ upgrade_sudoers() {
 test_package_layout() {
     [ -f "$TEMPLATE" ]
     [ ! -e "$PROJECT_ROOT/etc/sudoers.d/pkgsync" ]
-    grep -qF 'cp -a etc lib usr $(CURDIR)/debian/pkgsync/' "$PROJECT_ROOT/debian/rules"
+    [ -f "$PROJECT_ROOT/usr/lib/systemd/system/getty@tty12.service" ]
+    [ ! -e "$PROJECT_ROOT/lib/systemd/system/getty@tty12.service" ]
+    grep -qF 'cp -a etc usr $(CURDIR)/debian/pkgsync/' "$PROJECT_ROOT/debian/rules"
     grep -qF 'rm_conffile /etc/sudoers.d/pkgsync 3.28-1~ pkgsync' "$PROJECT_ROOT/debian/maintscript"
     local dependency
-    for dependency in adduser file gpgv wget; do
+    for dependency in adduser file gpgv wget sudo; do
         grep -Eq "Depends:.*[ ,]$dependency([ ,]|$)" "$PROJECT_ROOT/debian/control"
     done
+    grep -Eq 'Depends:.*[ ,]python3:any([ ,]|$)' "$PROJECT_ROOT/debian/control"
 }
 
 test_upgrade_preserves_modified_sudoers() {

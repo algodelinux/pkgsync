@@ -9,11 +9,11 @@ IGNORE_MAYHAVE="no"
 IGNORE_MAYNOTHAVE="no"
 
 # Activar o desactivar pkgsync:
-#  ENABLE="yes": activa pkgsync (opción por defecto)
-#  ENABLE="no": desactiva pkgsync
+#  ENABLE="yes": activa pkgsync
+#  ENABLE="no": desactiva pkgsync (opción por defecto)
 #  ENABLE="onlyupgrade": no instala ni desinstala paquetes. Tan sólo actualiza los ya instalados
 #  Si no existe la variable ENABLE o no tiene valor, es equivalente al valor 'yes'.
-ENABLE="yes"
+ENABLE="no"
 
 # Eliminar kernels antiguos (por defecto deja los dos últimos)
 # PURGE_OLD_KERNELS="no": no elimina kernels antiguos (opción por defecto)
@@ -33,9 +33,9 @@ CLEAN="no"
 
 # Iniciar sinc_puppet antes de lanzar pkgsync para garantizar que los ficheros de pkgsync 
 # se encuentren actualizados
-# LAUNCH_SINC_PUPPET="no": no iniciar sinc_puppet antes de hacer pkgsync
-# LAUNCH_SINC_PUPPET="yes": iniciar sinc_puppet antes de hacer pkgsync (opción por defecto)
-LAUNCH_SINC_PUPPET="yes"
+# LAUNCH_SINC_PUPPET="no": no iniciar sinc_puppet antes de hacer pkgsync (opción por defecto)
+# LAUNCH_SINC_PUPPET="yes": iniciar sinc_puppet antes de hacer pkgsync
+LAUNCH_SINC_PUPPET="no"
 
 # Nombre o IP del servidor puppet
 # Si optamos por iniciar sinc_puppet antes de hacer pkgsync (LAUNCH_SINC_PUPPET="yes"), es 
@@ -66,9 +66,9 @@ AUTOMATIC_REBOOT_INTO_WINDOWS="no"
 LAUNCHPAD_GETKEYS="no"
 
 # Es posible indicar un proxy a launchpad-getkeys para obtener las claves de repositorios
-# LAUNCHPAD_GETKEYS_PROXY="": no utilizar proxy
+# LAUNCHPAD_GETKEYS_PROXY="": no utilizar proxy (opción por defecto)
 # LAUNCHPAD_GETKEYS_PROXY="http://servidor:3128": utilizar un proxy específico
-LAUNCHPAD_GETKEYS_PROXY="http://servidor:3128"
+LAUNCHPAD_GETKEYS_PROXY=""
 
 # Es posible indicar a launchpad-getkeys que elimine claves públicas de repositorios caducadas
 # LAUNCHPAD_GETKEYS_REMOVE_EXPIRED_KEYS="yes": indicar a launchpad-getkeys que elimine claves públicas caducadas
