@@ -18,26 +18,25 @@ jobs:
           fetch-depth: 0
 
       - name: Generar notas con Mistral
-        id: mistral
         env:
           MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
         run: |
           # Obtiene los últimos commits desde el tag anterior
-          LOGS=$(git log $(git describe --tags --abbrev=0 HEAD^)..HEAD --oneline)
+          PREVIOUS_TAG=$(git describe --tags --abbrev=0 HEAD^)
+          LOGS=$(git log "${PREVIOUS_TAG}..HEAD" --oneline)
           
           # Llama a la API de Mistral para redactar las notas
-          RESPONSE=$(curl -s https://mistral.ai \
+          PAYLOAD=$(jq -n --arg logs "$LOGS" '{
+            model: "mistral-small-latest",
+            messages: [{role: "user", content: ("Resume estos commits en notas de release claras y en español:\n" + $logs)}]
+          }')
+          RESPONSE=$(curl -fsS --max-time 60 https://api.mistral.ai/v1/chat/completions \
             -H "Content-Type: application/json" \
             -H "Authorization: Bearer $MISTRAL_API_KEY" \
-            -d "{
-              \"model\": \"mistral-small-latest\",
-              \"messages\": [{\"role\": \"user\", \"content\": \"Resume estos commits en notas de release claras y en español:\n$LOGS\"}]
-            }")
+            --data-binary "$PAYLOAD")
           
-          NOTES=$(echo "$RESPONSE" | jq -r '.choices[0].message.content')
-          echo "notes<<EOF" >> $GITHUB_OUTPUT
-          echo "$NOTES" >> $GITHUB_OUTPUT
-          echo "EOF" >> $GITHUB_OUTPUT
+          NOTES=$(printf '%s' "$RESPONSE" | jq -er '.choices[0].message.content | select(. != null and . != "")')
+          printf '%s\n' "$NOTES" > release-notes.md
 
       - name: Publicar Release en GitHub
         env:
@@ -45,4 +44,4 @@ jobs:
         run: |
           gh release create "${{ github.ref_name }}" \
             --title "Release ${{ github.ref_name }}" \
-            --notes "${{ steps.mistral.outputs.notes }}"
+            --notes-file release-notes.md
