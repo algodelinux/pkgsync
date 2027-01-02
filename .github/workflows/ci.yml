@@ -114,7 +114,7 @@ jobs:
         run: |
           if [ "$(id -u)" -eq 0 ]; then SUDO=""; else SUDO="sudo"; fi
           $SUDO apt-get update -qq
-          $SUDO apt-get install -y -qq devscripts debhelper build-essential git
+          $SUDO apt-get install -y -qq devscripts debhelper build-essential git lintian
 
       - uses: actions/checkout@v4
 
@@ -127,6 +127,9 @@ jobs:
         run: |
           set -o pipefail
           debuild -us -uc -b 2>&1 | tail -30
+
+      - name: Comprobar el paquete con Lintian
+        run: lintian --fail-on error ../*.deb
 
       - name: Listar artefactos generados
         run: |
