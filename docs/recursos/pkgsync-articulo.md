@@ -36,6 +36,10 @@ La simulación muestra qué paquetes se instalarían, desinstalarían o actualiz
 
 Durante la sincronización, pkgsync también puede inhibir el apagado o la suspensión del equipo cuando `systemd-inhibit` está disponible. Una pequeña protección para evitar que una tarea a medias interrumpa el trabajo.
 
+## Scripts adicionales para facilitar la administración
+
+Además de sincronizar paquetes, pkgsync ofrece una serie de scripts adicionales que permiten administrar más fácilmente un equipo. Estas herramientas facilitan tareas como gestionar repositorios y sus claves, crear y restaurar copias de seguridad de los repositorios APT, limpiar paquetes y administrar kernels.
+
 ## ¿Dónde encaja mejor?
 
 Especialmente en entornos con varios equipos Debian o Ubuntu que necesitan mantener una base común: aulas, centros educativos, laboratorios o pequeñas infraestructuras con administración compartida.
